@@ -60,7 +60,7 @@ class ScriptEditorState extends MusicBeatState
 		add(runButton);
 
 		var backButton:FlxButton = new FlxButton(runButton.x + runButton.width + 10, runButton.y, "Back to Charting", function() {
-			FlxG.switchState(new states.editors.charting.ChartingEditorState());
+			system.StateTransition.switchTo(new states.editors.charting.ChartingEditorState());
 		});
 		backButton.scrollFactor.set(0, 0);
 		add(backButton);

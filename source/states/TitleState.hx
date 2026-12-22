@@ -8,14 +8,8 @@ import flixel.FlxG;
 import flixel.FlxSprite;
 import flixel.FlxState;
 import flixel.addons.display.FlxGridOverlay;
-import flixel.addons.transition.FlxTransitionSprite.GraphicTransTileDiamond;
-import flixel.addons.transition.FlxTransitionableState;
-import flixel.addons.transition.TransitionData;
-import flixel.graphics.FlxGraphic;
 import flixel.graphics.frames.FlxAtlasFrames;
 import flixel.group.FlxGroup;
-import flixel.math.FlxPoint;
-import flixel.math.FlxRect;
 import flixel.system.FlxSound;
 import flixel.system.ui.FlxSoundTray;
 import flixel.text.FlxText;
@@ -31,6 +25,18 @@ using StringTools;
 class TitleState extends MusicBeatState
 {
 	public static var initialized:Bool = false;
+	#if desktop
+	static var discordStarted:Bool = false;
+	#end
+	public var autoMenu(default, null):Bool = false;
+	var reloadOnRoute:Bool = false;
+	var introReady:Bool = false;
+
+	public function new(autoMenu:Bool = false, reloadOnRoute:Bool = false) {
+		super();
+		this.autoMenu = autoMenu;
+		this.reloadOnRoute = reloadOnRoute;
+	}
 
     public static var freakyMenu = Paths.music("freakyMenu");
 
@@ -46,26 +52,36 @@ class TitleState extends MusicBeatState
 
 	override public function create():Void
 	{
-		Logger.init();
-		Config.load();
-		Highscore.load();
+		if (Logger.logFilePath == null) Logger.init();
+		// A temporary title route should not reload saved settings over live ones.
+		if (!autoMenu || reloadOnRoute || PlayerSettings.player1 == null) {
+			Config.load();
+			Highscore.load();
+		}
 		PlayerSettings.init();
 
 		curWacky = FlxG.random.getObject(getIntroTextShit());
 
 		super.create();
 
-		new FlxTimer().start(1, function(tmr:FlxTimer)
-		{
+		// A return from another menu needs a fresh TitleState script, not a
+		// full application restart or another visible intro.
+		if (autoMenu) {
 			startIntro();
-		});
+		} else {
+			new FlxTimer().start(1, function(tmr:FlxTimer) {
+				startIntro();
+			});
+		}
 
 		#if desktop
-		DiscordClient.initialize();
-		
-		Application.current.onExit.add (function (exitCode) {
-			DiscordClient.shutdown();
-		 });
+		if (!discordStarted) {
+			discordStarted = true;
+			DiscordClient.initialize();
+			Application.current.onExit.add(function(exitCode) {
+				DiscordClient.shutdown();
+			});
+		}
 		#end
 	}
 
@@ -76,22 +92,11 @@ class TitleState extends MusicBeatState
 
 	function startIntro()
 	{
-		if (!initialized)
-		{
-			var diamond:FlxGraphic = FlxGraphic.fromClass(GraphicTransTileDiamond);
-			diamond.persist = true;
-			diamond.destroyOnNoUse = false;
 
-			FlxTransitionableState.defaultTransIn = new TransitionData(FADE, FlxColor.BLACK, 1, new FlxPoint(0, -1), {asset: diamond, width: 32, height: 32},
-				new FlxRect(-200, -200, FlxG.width * 1.4, FlxG.height * 1.4));
-			FlxTransitionableState.defaultTransOut = new TransitionData(FADE, FlxColor.BLACK, 0.7, new FlxPoint(0, 1),
-				{asset: diamond, width: 32, height: 32}, new FlxRect(-200, -200, FlxG.width * 1.4, FlxG.height * 1.4));
-
-			transIn = FlxTransitionableState.defaultTransIn;
-			transOut = FlxTransitionableState.defaultTransOut;
-
+		if (!initialized || FlxG.sound.music == null || !FlxG.sound.music.playing) {
 			FlxG.sound.playMusic(freakyMenu, 0);
-			FlxG.sound.music.fadeIn(4, 0, 0.7);
+			if (FlxG.sound.music != null) FlxG.sound.music.fadeIn(autoMenu ? 0.25 : 4, 0, 0.7);
+			Conductor.songPosition = 0;
 		}
 
 		Conductor.changeBPM(102);
@@ -164,10 +169,10 @@ class TitleState extends MusicBeatState
 
 		FlxG.mouse.visible = false;
 
-		if (initialized)
+		introReady = true;
+		if (initialized || autoMenu)
 			skipIntro();
-		else
-			initialized = true;
+		initialized = true;
 
 		// credGroup.add(credTextShit);
 	}
@@ -189,8 +194,30 @@ class TitleState extends MusicBeatState
 
 	var transitioning:Bool = false;
 
+	override public function draw():Void {
+		if (!autoMenu) super.draw();
+	}
+
 	override function update(elapsed:Float)
 	{
+		// MusicBeatState may receive beats while the delayed title assets aren't ready.
+		// Ignore title-specific input until all sprites exist.
+		if (!introReady) {
+			super.update(elapsed);
+			return;
+		}
+		if (autoMenu) {
+			if (!transitioning) {
+				transitioning = true;
+				closedState = true;
+				system.MenuRouter.open(this);
+			} else {
+				// Mod update callbacks and timers may finish an asynchronous route.
+				super.update(elapsed);
+			}
+			return;
+		}
+
 		if (FlxG.sound.music != null)
 			Conductor.songPosition = FlxG.sound.music.time;
 		// FlxG.watch.addQuick('amp', FlxG.sound.music.amplitude);
@@ -216,24 +243,14 @@ class TitleState extends MusicBeatState
 		{
 			titleText.animation.play('press');
 
-			FlxG.camera.flash(FlxColor.WHITE, 1);
 			FlxG.sound.play(Paths.sound('confirmMenu'), 0.7);
 
 			transitioning = true;
 			// FlxG.sound.music.stop();
 
-			new FlxTimer().start(1.4, function(tmr:FlxTimer)
+			new FlxTimer().start(0.18, function(tmr:FlxTimer)
 			{
-				#if sys
-                var func = scriptState.interp.variables.get("goToMenu");
-                if (func != null && Reflect.isFunction(func)) {
-                    scriptState.callFunction("goToMenu", []);
-                } else {
-                    FlxG.switchState(new MainMenuState());
-                }
-				#else
-				FlxG.switchState(new MainMenuState());
-				#end
+				system.MenuRouter.open(this);
 				closedState = true;
 			});
 			// FlxG.sound.play(Paths.music('titleShoot'), 0.7);
@@ -281,6 +298,7 @@ class TitleState extends MusicBeatState
 
 	override function beatHit()
 	{
+		if (!introReady || logoBl == null || gfDance == null) return;
 		super.beatHit();
 
 		logoBl.animation.play('bump');
@@ -293,7 +311,7 @@ class TitleState extends MusicBeatState
 
 		FlxG.log.add(curBeat);
 
-		if(!closedState) {
+		if (!closedState && !skippedIntro) {
 			switch (curBeat)
 			{
 				case 1:
@@ -355,7 +373,7 @@ class TitleState extends MusicBeatState
 		{
 			remove(ngSpr);
 
-			FlxG.camera.flash(FlxColor.WHITE, 2.5);
+			if (!autoMenu && Config.flashingMenu) FlxG.camera.flash(FlxColor.WHITE, 0.18);
 			remove(credGroup);
 			skippedIntro = true;
 		}

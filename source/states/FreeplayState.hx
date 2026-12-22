@@ -128,6 +128,9 @@ class FreeplayState extends MusicBeatState
 		add(scoreText);
 
 		changeSelection();
+		// The first visible frame must contain the selected chart's actual score.
+		lerpScore = intendedScore;
+		scoreText.text = "PERSONAL BEST:" + lerpScore;
 
 		// FlxG.sound.playMusic(Paths.music('title'), 0);
 		// FlxG.sound.music.fadeIn(2, 0, 0.8);
@@ -183,7 +186,7 @@ class FreeplayState extends MusicBeatState
 	{
 		super.update(elapsed);
 
-		if (FlxG.sound.music.volume < 0.7)
+		if (FlxG.sound.music != null && FlxG.sound.music.volume < 0.7)
 		{
 			FlxG.sound.music.volume += 0.5 * FlxG.elapsed;
 		}
@@ -194,6 +197,9 @@ class FreeplayState extends MusicBeatState
 			lerpScore = intendedScore;
 
 		scoreText.text = "PERSONAL BEST:" + lerpScore;
+
+		// Only navigation is locked during transitions, not the HUD or music.
+		if (system.StateTransition.isBusy()) return;
 
 		var upP = controls.UP_P;
 		var downP = controls.DOWN_P;
@@ -215,10 +221,8 @@ class FreeplayState extends MusicBeatState
 
 		if (controls.BACK)
 		{
-			#if sys
-			scriptState.callFunction("goToMenu", []);
-			#end
-			FlxG.switchState(new MainMenuState());
+			system.MenuRouter.open(this);
+			return;
 		}
 
 		if (accepted)
@@ -267,10 +271,7 @@ class FreeplayState extends MusicBeatState
 
 		// selector.y = (70 * curSelected) + 30;
 
-		#if !switch
-		intendedScore = Highscore.getScore(songs[curSelected].songName, curDiffString);
-		// lerpScore = 0;
-		#end
+		// changeDiff() reads the score once the selected song's difficulty is resolved.
 
 		#if PRELOAD_ALL
 		FlxG.sound.playMusic(Paths.inst(songs[curSelected].songName), 0);

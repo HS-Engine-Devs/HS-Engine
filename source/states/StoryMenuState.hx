@@ -8,7 +8,6 @@ import system.Discord.DiscordClient;
 #end
 import flixel.FlxG;
 import flixel.FlxSprite;
-import flixel.addons.transition.FlxTransitionableState;
 import flixel.graphics.frames.FlxAtlasFrames;
 import flixel.group.FlxGroup.FlxTypedGroup;
 import flixel.group.FlxGroup;
@@ -51,8 +50,6 @@ class StoryMenuState extends MusicBeatState
 	{
 		readWeekFile();
 
-		transIn = FlxTransitionableState.defaultTransIn;
-		transOut = FlxTransitionableState.defaultTransOut;
 
 		if (FlxG.sound.music != null)
 		{
@@ -188,7 +185,7 @@ class StoryMenuState extends MusicBeatState
 			lock.y = grpWeekText.members[lock.ID].y;
 		});
 
-		if (!movedBack)
+		if (!movedBack && !system.StateTransition.isBusy())
 		{
 			if (!selectedWeek)
 			{
@@ -231,14 +228,12 @@ class StoryMenuState extends MusicBeatState
 			}
 		}
 
-		if (controls.BACK && !movedBack && !selectedWeek)
+		if (controls.BACK && !movedBack && !selectedWeek && !system.StateTransition.isBusy())
 		{
 			FlxG.sound.play(Paths.sound('cancelMenu'));
 			movedBack = true;
-			#if sys
-			scriptState.callFunction("goToMenu", []);
-			#end
-			FlxG.switchState(new MainMenuState());
+			system.MenuRouter.open(this);
+			return;
 		}
 
 		super.update(elapsed);

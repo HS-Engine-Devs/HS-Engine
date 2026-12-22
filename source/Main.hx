@@ -80,6 +80,8 @@ class Main extends Sprite
 		}
 		#end
 
+		system.StateTransition.install(this);
+
         #if windows
 		Window.darkMode();
 		#end

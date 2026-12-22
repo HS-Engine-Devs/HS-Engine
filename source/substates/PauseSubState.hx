@@ -96,6 +96,7 @@ class PauseSubState extends MusicBeatSubstate
 			pauseMusic.volume += 0.01 * elapsed;
 
 		super.update(elapsed);
+		if (system.StateTransition.isBusy()) return;
 
 		var upP = controls.UP_P;
 		var downP = controls.DOWN_P;
@@ -120,7 +121,7 @@ class PauseSubState extends MusicBeatSubstate
 					PlayState.instance.resume();
 					close();
 				case "Restart Song":
-					FlxG.resetState();
+					system.StateTransition.run(function() FlxG.resetState(), null, true, true);
 				case "Exit to menu":
 					PlayState.deathCounter = 0;
 					if (PlayState.isStoryMode) {

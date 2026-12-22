@@ -12,6 +12,8 @@ import openfl.display.BitmapData;
 import system.ModSupport;
 import system.ModSupport.ModMetadata;
 import system.ModSupport.ModPaths;
+import system.ModMenuRefresh;
+import system.MenuRouter;
 
 class ModState extends MusicBeatState {
     private var bg:FlxBackdrop;
@@ -37,6 +39,11 @@ class ModState extends MusicBeatState {
     private var sourceText:FlxText;
     private var statusText:FlxText;
     private var countText:FlxText;
+    private var originalEnabled:Array<String> = [];
+    private var originalRestart:Array<String> = [];
+    private var refreshed:Bool = false;
+    private var toggled:Bool = false;
+    private var leaving:Bool = false;
 
     private static inline var LIST_X:Float = 42;
     private static inline var LIST_Y:Float = 126;
@@ -79,6 +86,10 @@ class ModState extends MusicBeatState {
         listGroup = new FlxGroup();
         add(listGroup);
         createDetailsPanel();
+        // Remember the active set before discovering newly installed mods.
+        originalEnabled = ModPaths.enabledModNames();
+        originalRestart = ModPaths.restartModNames();
+        ModPaths.loadMods();
         reloadMods();
 
         var controlsText = new FlxText(42, FlxG.height - 48, FlxG.width - 84,
@@ -146,6 +157,7 @@ class ModState extends MusicBeatState {
     }
 
     private function rebuildList():Void {
+        for (member in listGroup.members) if (member != null) member.destroy();
         listGroup.clear();
         rowBackgrounds = [];
         rowNames = [];
@@ -224,8 +236,9 @@ class ModState extends MusicBeatState {
     }
 
     override function update(elapsed:Float):Void {
+        if (leaving) return;
         super.update(elapsed);
-        handleInput();
+        if (!system.StateTransition.isBusy()) handleInput();
     }
 
     private function handleInput():Void {
@@ -256,23 +269,16 @@ class ModState extends MusicBeatState {
             updateSelection();
         } else if (FlxG.keys.justPressed.SEVEN) {
             FlxG.mouse.visible = false;
-            FlxG.switchState(new states.editors.EditorMenuState());
+            system.StateTransition.switchTo(new states.editors.EditorMenuState());
         } else if (FlxG.keys.justPressed.R) {
             ModPaths.loadMods();
+            refreshed = true;
+            // Do not continue running scripts that may have just been removed.
+            scriptState = new system.ModSupport.ModScripts();
             reloadMods();
             FlxG.sound.play(Paths.sound('scrollMenu'));
         } else if (controls.BACK) {
-            FlxG.mouse.visible = false;
-            if (ModPaths.checkRestartStatus()) {
-                TitleState.initialized = false;
-                TitleState.closedState = false;
-
-                FlxG.sound.music.fadeOut(0.3);
-                FlxG.camera.fade(FlxColor.BLACK, 0.5, false, FlxG.resetGame, false);
-            } else {
-                scriptState.callFunction("goToMenu", []);
-                FlxG.switchState(new MainMenuState());
-            }
+            exitLibrary();
         } else if (controls.ACCEPT) {
             toggleSelectedMod();
         }
@@ -282,7 +288,59 @@ class ModState extends MusicBeatState {
         if (selectedIndex < 0 || selectedIndex >= mods.length) return;
         var selectedMod = mods[selectedIndex];
         ModPaths.toggleMod(selectedMod.folder, !selectedMod.enabled);
-        reloadMods();
+        selectedMod.enabled = ModPaths.isModEnabled(selectedMod.folder);
+        toggled = true;
+        // Existing hooks came from the previous active mod set.
+        scriptState = new system.ModSupport.ModScripts();
+        updateSelection();
+    }
+
+    private function exitLibrary():Void {
+        if (leaving) return;
+        leaving = true;
+        FlxG.mouse.visible = false;
+        var currentEnabled = ModPaths.enabledModNames();
+        var currentRestart = ModPaths.restartModNames();
+        var changed = ModMenuRefresh.changed(originalEnabled, currentEnabled);
+        var restart = ModMenuRefresh.requiresRestart(originalEnabled, currentEnabled,
+            originalRestart, currentRestart, refreshed);
+
+        if (changed || refreshed) {
+            Paths.invalidateModAssets();
+            try {
+                Config.loadCustomOptions();
+            } catch (error:Dynamic) {
+                Logger.log("Error: refreshing mod options: " + error);
+            }
+        }
+
+        if (restart) {
+            // A soft restart re-enters TitleState exactly once. Flixel releases the
+            // old state normally; it does not reset the application or Discord.
+            if (FlxG.sound.music != null) FlxG.sound.music.stop();
+            Conductor.songPosition = 0;
+            TitleState.initialized = false;
+            TitleState.closedState = false;
+            // For a mod menu, reinitialize in a hidden TitleState and reveal only
+            // the final destination. A true vanilla restart still shows its title.
+            if (ModPaths.script("data/states/TitleState") != null)
+                system.StateTransition.switchTo(new TitleState(true, true));
+            else
+                system.StateTransition.switchTo(new TitleState());
+            return;
+        }
+
+        // Never consult the stale ModState interpreter after a toggle/refresh.
+        // TitleState is the canonical fresh hook; also support mods which only
+        // supply a local ModState.goToMenu (without replaying their create hook).
+        if (changed || refreshed || toggled) {
+            if (ModPaths.script("data/states/TitleState") != null) {
+                MenuRouter.open();
+                return;
+            }
+            loadStateScripts(true);
+        }
+        MenuRouter.open(this);
     }
 
     private function updateSelection():Void {
@@ -303,7 +361,8 @@ class ModState extends MusicBeatState {
         titleText.text = selected.name;
         authorText.text = "by " + selected.author;
         versionText.text = "Version " + selected.version;
-        statusText.text = selected.enabled ? "ENABLED" : "DISABLED";
+        statusText.text = (selected.enabled ? "ENABLED" : "DISABLED")
+            + (ModPaths.modRequiresRestart(selected.folder) ? "  /  RESTART ON CHANGE" : "");
         statusText.color = selected.enabled ? FlxColor.LIME : FlxColor.ORANGE;
         sourceText.text = selected.isZip ? "ZIP ARCHIVE  /  " + selected.folder : "MOD FOLDER  /  " + selected.folder;
         descriptionText.text = selected.description;

@@ -34,6 +34,10 @@ class EditorMenuState extends MusicBeatState {
     }
 
     override function update(elapsed:Float) {
+        if (system.StateTransition.isBusy()) {
+            super.update(elapsed);
+            return;
+        }
         if (controls.UP_P)
             changeSelection(-1);
         if (controls.DOWN_P)
@@ -41,20 +45,20 @@ class EditorMenuState extends MusicBeatState {
         if (controls.ACCEPT)
             openSelectedOption(options[curSelected]);
         if (controls.BACK)
-            FlxG.switchState(new ModState());
+            system.StateTransition.switchTo(new ModState());
         super.update(elapsed);
     }
 
     function openSelectedOption(label:String) {
         switch(label) {
             case 'Character Editor':
-                FlxG.switchState(new states.editors.character.CharacterEditorState());
+                system.StateTransition.switchTo(new states.editors.character.CharacterEditorState());
 			case 'Stage Editor':
-				FlxG.switchState(new states.editors.stage.StageEditorState());
+				system.StateTransition.switchTo(new states.editors.stage.StageEditorState());
             case 'Week Editor':
-                FlxG.switchState(new states.editors.week.WeekEditorState());
+                system.StateTransition.switchTo(new states.editors.week.WeekEditorState());
             case 'Exit':
-                FlxG.switchState(new ModState());
+                system.StateTransition.switchTo(new ModState());
         }
     }
 

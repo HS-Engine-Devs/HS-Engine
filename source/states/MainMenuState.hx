@@ -6,7 +6,6 @@ import system.Discord.DiscordClient;
 import flixel.FlxG;
 import flixel.FlxObject;
 import flixel.FlxSprite;
-import flixel.addons.transition.FlxTransitionableState;
 import flixel.effects.FlxFlicker;
 import flixel.graphics.frames.FlxAtlasFrames;
 import flixel.group.FlxGroup.FlxTypedGroup;
@@ -41,10 +40,8 @@ class MainMenuState extends MusicBeatState
 		scriptState.interp.variables.set("menu", this);
 		#end
 
-		transIn = FlxTransitionableState.defaultTransIn;
-		transOut = FlxTransitionableState.defaultTransOut;
 
-		if (!FlxG.sound.music.playing)
+		if (FlxG.sound.music == null || !FlxG.sound.music.playing)
 		{
 			FlxG.sound.playMusic(TitleState.freakyMenu);
 		}
@@ -110,12 +107,12 @@ class MainMenuState extends MusicBeatState
 
 	override function update(elapsed:Float)
 	{
-		if (FlxG.sound.music.volume < 0.8)
+		if (FlxG.sound.music != null && FlxG.sound.music.volume < 0.8)
 		{
 			FlxG.sound.music.volume += 0.5 * FlxG.elapsed;
 		}
 
-		if (!selectedSomethin)
+		if (!selectedSomethin && !system.StateTransition.isBusy())
 		{
 			if (controls.UP_P)
 			{
@@ -131,7 +128,9 @@ class MainMenuState extends MusicBeatState
 
 			if (controls.BACK)
 			{
-				FlxG.switchState(new TitleState());
+				selectedSomethin = true;
+				system.StateTransition.switchTo(new TitleState());
+				return;
 			}
 
 			if (controls.ACCEPT)
@@ -140,13 +139,13 @@ class MainMenuState extends MusicBeatState
 				FlxG.sound.play(Paths.sound('confirmMenu'));
 
 				if (Config.flashingMenu)
-					FlxFlicker.flicker(magenta, 1.1, 0.15, false);
+					FlxFlicker.flicker(magenta, 0.18, 0.09, false);
 
 				menuItems.forEach(function(spr:FlxSprite)
 				{
 					if (curSelected != spr.ID)
 					{
-						FlxTween.tween(spr, {alpha: 0}, 0.3, {
+						FlxTween.tween(spr, {alpha: 0}, 0.18, {
 							ease: FlxEase.quadOut,
 							onComplete: function(twn:FlxTween)
 							{
@@ -156,24 +155,24 @@ class MainMenuState extends MusicBeatState
 					}
 					else
 					{
-						FlxFlicker.flicker(spr, 1, 0.06, false, false, function(flick:FlxFlicker)
+						FlxTween.tween(spr, {alpha: 0.92}, 0.16, {ease: FlxEase.quadOut, onComplete: function(tween:FlxTween)
 						{
 							var daChoice:String = optionShit[curSelected];
 
 							switch (daChoice)
 							{
 								case 'story_mode':
-									FlxG.switchState(new StoryMenuState());
+									system.StateTransition.switchTo(new StoryMenuState());
 								case 'freeplay':
-									FlxG.switchState(new FreeplayState());
+									system.StateTransition.switchTo(new FreeplayState());
 								#if sys
 								case 'mods':
-									FlxG.switchState(new states.ModState());
+									system.StateTransition.switchTo(new states.ModState());
 								#end
 								case 'options':
-									FlxG.switchState(new OptionsState());
+									system.StateTransition.switchTo(new OptionsState());
 							}
-						});
+						}});
 					}
 				});
 			}

@@ -656,7 +656,7 @@ class StageEditorState extends MusicBeatState {
 
 		if (FlxG.keys.justPressed.ESCAPE) {
 			FlxG.mouse.visible = false;
-			FlxG.switchState(new states.editors.EditorMenuState());
+			system.StateTransition.switchTo(new states.editors.EditorMenuState());
 			FlxG.sound.playMusic(TitleState.freakyMenu);
 		}
 

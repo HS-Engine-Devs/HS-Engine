@@ -217,6 +217,18 @@ class Paths
 		return hideChars.split(path).join("").toLowerCase();
 	}
 
+	/** Re-resolve mod assets after a change. Let sprites release graphics normally. */
+	public static function invalidateModAssets():Void {
+		for (graphic in customImagesLoaded) {
+			if (graphic != null) {
+				graphic.persist = false;
+				graphic.destroyOnNoUse = true;
+			}
+		}
+		customImagesLoaded = new Map();
+		customSoundsLoaded = new Map();
+	}
+
     #if sys
 	static private function addCustomGraphic(key:String):FlxGraphic {
 		var imagePath:String = ModPaths.image(key);

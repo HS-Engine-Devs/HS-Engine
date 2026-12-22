@@ -27,6 +27,41 @@ class MusicBeatState extends FlxUIState
 	inline function get_controls():Controls
 		return PlayerSettings.player1.controls;
 
+	#if sys
+	/** Refresh declarations without re-running UI creation hooks. */
+	public function loadStateScripts(reset:Bool = false):Void {
+		if (reset) scriptState = new ModScripts();
+
+
+		scriptState.interp.variables.set("add", function(value:flixel.FlxObject) {
+			add(value);
+		});
+
+		scriptState.interp.variables.set("remove", function(value:flixel.FlxObject) {
+			remove(value);
+		});
+
+		scriptState.interp.variables.set("controls", controls);
+
+		scriptState.interp.variables.set("curBeat", curBeat);
+		scriptState.interp.variables.set("curStep", curStep);
+
+		scriptState.interp.variables.set("this", this);
+		var stateName = CoolUtil.formatClass(this).split('states/')[1];
+		for (mod in ModPaths.getModFolders()) {
+			if (!mod.enabled || stateName == null) continue;
+			var path = ModPaths.modPath(mod.folder, 'data/states/' + stateName + '.hx');
+			if (!ModPaths.exists(path)) continue;
+			try {
+				scriptState.loadScript(path);
+			} catch (error:Dynamic) {
+				Logger.log("Error: loading state script " + path + ": " + error);
+			}
+		}
+		scriptState.interp.scriptObject = this;
+	}
+	#end
+
 	override function create()
 	{
 		// thx again maru
@@ -34,36 +69,7 @@ class MusicBeatState extends FlxUIState
 
         #if sys
 		if (!curState.endsWith("PlayState")) {
-			for (mod in ModPaths.getModFolders()) {
-				var statesPath:String = ModPaths.modPath(mod.folder, 'data/states');
-				if (mod.enabled && ModPaths.isDirectory(statesPath)) {
-					for (file in ModPaths.readDirectory(statesPath)) {
-						if (file != null && file.endsWith('.hx')) {
-							var stateName:String = CoolUtil.formatClass(this).split('states/')[1];
-							var filePath:String = ModPaths.modPath(mod.folder, 'data/states/' + file);
-							if (file == stateName + ".hx" && ModPaths.exists(filePath)) {
-								scriptState.loadScript(filePath);
-							}
-						}
-					}
-				}
-			}
-			scriptState.interp.scriptObject = this;
-
-			scriptState.interp.variables.set("add", function(value:flixel.FlxObject) {
-				add(value);
-			});
-
-			scriptState.interp.variables.set("remove", function(value:flixel.FlxObject) {
-				remove(value);
-			});
-
-			scriptState.interp.variables.set("controls", controls);
-
-			scriptState.interp.variables.set("curBeat", curBeat);
-			scriptState.interp.variables.set("curStep", curStep);
-
-			scriptState.interp.variables.set("this", this);
+			loadStateScripts();
 			scriptState.callFunction("create", [this]);
 	    }
 		#end

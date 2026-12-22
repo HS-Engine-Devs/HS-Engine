@@ -1113,6 +1113,11 @@ class PlayState extends MusicBeatState
 		boyfriendGroup = new FlxTypedGroup<Boyfriend>();
 		dadGroup = new FlxTypedGroup<Character>();
 
+		// Reuse the initial characters too when a script later switches back.
+		boyfriendMap.set(boyfriend.curCharacter, boyfriend);
+		dadMap.set(dad.curCharacter, dad);
+		gfMap.set(gf.curCharacter, gf);
+
 		add(gfGroup);
 		gfGroup.add(gf);
 
@@ -1828,10 +1833,14 @@ class PlayState extends MusicBeatState
 
 	public var skipCountdown:Bool = false;
 	public static var startOnTime:Float = 0;
+	private var countdownPrepared:Bool = false;
+	private var leavingForSong:Bool = false;
+	private var countdownWaitingForFade:Bool = false;
 
 	public function startCountdown():Void
 	{
-		if(startedCountdown) { return; }
+		if (startedCountdown || countdownPrepared) return;
+		countdownPrepared = true;
 
 		if (skipCountdown || startOnTime > 0) skipArrowStartTween = true;
 
@@ -1843,8 +1852,26 @@ class PlayState extends MusicBeatState
 
 		talking = false;
 
+		// Prepare strums now, so createPost and mod scripts still see them.
+		// Start the rhythmic clock/timer only after the incoming fade is gone.
+		if (system.StateTransition.isBusy()) {
+			countdownWaitingForFade = true;
+			Conductor.songPosition = -Conductor.crochet * 5;
+			return;
+		}
+		beginCountdownClock();
+	}
+
+	private function beginCountdownClock():Void
+	{
+		if (startedCountdown) return;
+		var wasWaiting = countdownWaitingForFade;
+		countdownWaitingForFade = false;
         startedCountdown = true;
-		Conductor.songPosition -= Conductor.crochet * 5;
+		if (wasWaiting)
+			Conductor.songPosition = -Conductor.crochet * 5;
+		else
+			Conductor.songPosition -= Conductor.crochet * 5;
 
 		var swagCounter:Int = 0;
 
@@ -2432,6 +2459,14 @@ class PlayState extends MusicBeatState
 
 	override public function update(elapsed:Float)
 	{
+		// SONG already refers to the next story chart during its outgoing fade.
+		if (leavingForSong) {
+			if (system.StateTransition.isBusy()) return;
+			leavingForSong = false;
+		}
+		if (countdownWaitingForFade && !system.StateTransition.isBusy())
+			beginCountdownClock();
+
 		#if !debug
 		perfectMode = false;
 		#end
@@ -3210,17 +3245,16 @@ class PlayState extends MusicBeatState
 					FlxG.sound.play(Paths.sound('Lights_Shut_off'));
 				}
 
-				FlxTransitionableState.skipNextTransIn = true;
-				FlxTransitionableState.skipNextTransOut = true;
-
 				prevCamFollow = camFollow;
 				prevCamFollowPos = camFollowPos;
 
 				PlayState.SONG = Song.loadFromJson(PlayState.storyPlaylist[0].toLowerCase() + difficulty, PlayState.storyPlaylist[0]);
 				FlxG.sound.music.stop();
 
-				if (goToGame)
-				    LoadingState.loadAndSwitchState(new PlayState());
+				if (goToGame) {
+					leavingForSong = true;
+					LoadingState.loadAndSwitchState(new PlayState());
+				}
 			}
 		}
 		else
@@ -3231,6 +3265,7 @@ class PlayState extends MusicBeatState
 		}
 	}
 
+	/** Preload a character before gameplay: 0 = player, 1 = opponent, 2 = GF. */
 	public function addCharacterToList(newCharacter:String, type:Int) {
 		var cPosX:Float;
 		var cPosY:Float;
@@ -3243,7 +3278,7 @@ class PlayState extends MusicBeatState
 					var newBoyfriend:Boyfriend = new Boyfriend(cPosX, cPosY, newCharacter);
 					boyfriendMap.set(newCharacter, newBoyfriend);
 					boyfriendGroup.add(newBoyfriend);
-					newBoyfriend.alpha = 0.0001;
+					newBoyfriend.alpha = 0;
 					newBoyfriend.active = false;
 					newBoyfriend.x += newBoyfriend.characterOffset[0];
 					newBoyfriend.y += newBoyfriend.characterOffset[1];
@@ -3256,7 +3291,7 @@ class PlayState extends MusicBeatState
 					var newDad:Character = new Character(cPosX, cPosY, newCharacter);
 					dadMap.set(newCharacter, newDad);
 					dadGroup.add(newDad);
-					newDad.alpha = 0.0001;
+					newDad.alpha = 0;
 					newDad.active = false;
 					newDad.x += newDad.characterOffset[0];
 					newDad.y += newDad.characterOffset[1];
@@ -3268,7 +3303,7 @@ class PlayState extends MusicBeatState
 					newGf.scrollFactor.set(0.95, 0.95);
 					gfMap.set(newCharacter, newGf);
 					gfGroup.add(newGf);
-					newGf.alpha = 0.0001;
+					newGf.alpha = 0;
 					newGf.active = false;
 				}
 		}
@@ -3290,6 +3325,7 @@ class PlayState extends MusicBeatState
 					}
 					var lastAlpha:Float = boyfriend.alpha;
 					boyfriend.alpha = 0;
+					boyfriend.active = false;
 					boyfriend = boyfriendMap.get(charName);
 					boyfriend.alpha = lastAlpha;
 					boyfriend.active = true;
@@ -3302,6 +3338,7 @@ class PlayState extends MusicBeatState
 					}
 					var lastAlpha:Float = dad.alpha;
 					dad.alpha = 0;
+					dad.active = false;
 					dad = dadMap.get(charName);
 					dad.alpha = lastAlpha;
 					dad.active = true;
@@ -3314,6 +3351,7 @@ class PlayState extends MusicBeatState
 					}
 					var lastAlpha:Float = gf.alpha;
 					gf.alpha = 0;
+					gf.active = false;
 					gf = gfMap.get(charName);
 					gf.alpha = lastAlpha;
 					gf.active = true;
@@ -3337,19 +3375,28 @@ class PlayState extends MusicBeatState
 			case 0:
 				if(boyfriendMap.exists(charName)) {
 					bfId = boyfriendMap.get(charName);
+					// Never destroy a character that is still in use.
+					if (bfId == boyfriend) return;
 					boyfriendMap.remove(charName);
+					boyfriendGroup.remove(bfId, true);
 					bfId.destroy();
 				}
 			case 1:
 				if(dadMap.exists(charName)) {
 					chId = dadMap.get(charName);
+					// Never destroy a character that is still in use.
+					if (chId == dad) return;
 					dadMap.remove(charName);
+					dadGroup.remove(chId, true);
 					chId.destroy();
 				}
 			case 2:
 				if(gfMap.exists(charName)) {
 					chId = gfMap.get(charName);
+					// Never destroy a character that is still in use.
+					if (chId == gf) return;
 					gfMap.remove(charName);
+					gfGroup.remove(chId, true);
 					chId.destroy();
 				}
 		}

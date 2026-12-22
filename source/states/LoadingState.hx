@@ -67,9 +67,10 @@ class LoadingState extends MusicBeatState
 				else
 					checkLibrary("tutorial");
 				
-				var fadeTime = 0.5;
-				FlxG.camera.fade(FlxG.camera.bgColor, fadeTime, true);
-				new FlxTimer().start(fadeTime + MIN_TIME, function(_) introComplete());
+				// The global transition handles the black fade; keep the loading
+				// screen visible for a minimum interval after it has appeared.
+				new FlxTimer().start(system.StateTransition.OPEN_SECONDS + MIN_TIME,
+					function(_) introComplete());
 			}
 		);
 	}
@@ -127,10 +128,11 @@ class LoadingState extends MusicBeatState
 	
 	function onLoad()
 	{
-		if (stopMusic && FlxG.sound.music != null)
-			FlxG.sound.music.stop();
-		
-		FlxG.switchState(target);
+		system.StateTransition.run(function() {
+			if (stopMusic && FlxG.sound.music != null)
+				FlxG.sound.music.stop();
+			FlxG.switchState(target);
+		}, null, true, true);
 	}
 	
 	static function getSongPath()
@@ -143,9 +145,15 @@ class LoadingState extends MusicBeatState
 		return Paths.voices(PlayState.SONG.song);
 	}
 	
-	inline static public function loadAndSwitchState(target:FlxState, stopMusic = false)
+	static public function loadAndSwitchState(target:FlxState, stopMusic:Bool = false, alreadyBlack:Bool = false):Void
 	{
-		FlxG.switchState(getNextState(target, stopMusic));
+		var change = function() {
+			FlxG.switchState(getNextState(target, stopMusic));
+		};
+		if (alreadyBlack)
+			system.StateTransition.fromBlack(change);
+		else
+			system.StateTransition.run(change, null, true, true);
 	}
 	
 	static function getNextState(target:FlxState, stopMusic = false):FlxState

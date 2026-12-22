@@ -75,11 +75,13 @@ class ModSupport {
 class ModPaths {
     public static var modDirectory:String = "mods/";
     private static var modInfo:Array<{ folder:String, enabled:Bool }> = [];
+    private static var scanned:Bool = false;
     private static var zipEntries:Map<String, Map<String, Dynamic>> = new Map();
     private static var zipPaths:Map<String, String> = new Map();
 
     public static function loadMods():Void {
         modInfo = [];
+        scanned = false;
         zipEntries = new Map();
         zipPaths = new Map();
         loadModSettings();
@@ -120,14 +122,14 @@ class ModPaths {
     }
 
     static public function getModFolders():Array<{ folder:String, enabled:Bool }> {
-        if (modInfo.length == 0) {
-            loadModSettings();
-        }
+        if (scanned) return modInfo;
+        scanned = true;
+        if (modInfo.length == 0) loadModSettings();
 
         var modsFolder:String = modDirectory;
         var newMods:Array<String> = [];
 
-        if (FileSystem.exists(modsFolder)) {
+        if (FileSystem.exists(modsFolder) && FileSystem.isDirectory(modsFolder)) {
             for (item in FileSystem.readDirectory(modsFolder)) {
                 var itemPath = haxe.io.Path.join([modsFolder, item]);
                 if (FileSystem.isDirectory(itemPath)) {
@@ -143,11 +145,12 @@ class ModPaths {
                 }
             }
 
-            var removedMods = modInfo.filter(info -> !isModPresent(info.folder));
-            if (removedMods.length > 0 || newMods.length > 0) {
-                modInfo = modInfo.filter(info -> isModPresent(info.folder));
-                saveModSettings();
-            }
+        }
+
+        var removedMods = modInfo.filter(info -> !isModPresent(info.folder));
+        if (removedMods.length > 0 || newMods.length > 0) {
+            modInfo = modInfo.filter(info -> isModPresent(info.folder));
+            saveModSettings();
         }
 
         return modInfo;
@@ -208,7 +211,8 @@ class ModPaths {
     }
 
     static private function isModPresent(modName:String):Bool {
-        return FileSystem.isDirectory(haxe.io.Path.join([modDirectory, modName]))
+        var path = haxe.io.Path.join([modDirectory, modName]);
+        return (FileSystem.exists(path) && FileSystem.isDirectory(path))
             || (zipPaths.exists(modName) && FileSystem.exists(zipPaths.get(modName)));
     }
 
@@ -239,8 +243,9 @@ class ModPaths {
     }
 
     static public function isDirectory(path:String):Bool {
+        if (path == null) return false;
         var zipPath = splitZipPath(path);
-        if (zipPath == null) return FileSystem.isDirectory(path);
+        if (zipPath == null) return FileSystem.exists(path) && FileSystem.isDirectory(path);
         if (!exists(path)) return false;
         return findZipEntry(zipEntries.get(zipPath[0]), zipPath[1]) == null;
     }
@@ -311,7 +316,8 @@ class ModPaths {
     static public function modPath(modName:String, relativePath:String):String {
         var directoryPath = haxe.io.Path.join([modDirectory, modName, relativePath]);
         if (zipEntries.exists(modName)) return makeZipPath(modName, relativePath);
-        if (FileSystem.isDirectory(haxe.io.Path.join([modDirectory, modName]))) return directoryPath;
+        var root = haxe.io.Path.join([modDirectory, modName]);
+        if (FileSystem.exists(root) && FileSystem.isDirectory(root)) return directoryPath;
         return null;
     }
 
@@ -334,27 +340,35 @@ class ModPaths {
         }
     }
 
-    static public function checkRestartStatus():Bool {
-        for (modFolder in getModFolders()) {
-            if (modFolder.enabled) {
-                var filePath:String = modPath(modFolder.folder, "data/waitingToRestart.txt");
-                if (exists(filePath)) {
-                    var fileContent:String = readContent(filePath).trim().toLowerCase();
-                    return (fileContent == "true");
-                }
-            }
+    static public function modRequiresRestart(folder:String):Bool {
+        var path = modPath(folder, "data/waitingToRestart.txt");
+        if (!exists(path)) return false;
+        try {
+            return readContent(path).trim().toLowerCase() == "true";
+        } catch (error:Dynamic) {
+            Logger.log("Warn: could not read restart flag for " + folder + ": " + error);
+            return false;
         }
-        return false;
+    }
+
+    static public function enabledModNames():Array<String> {
+        return [for (mod in getModFolders()) if (mod.enabled) mod.folder];
+    }
+
+    static public function restartModNames():Array<String> {
+        return [for (mod in getModFolders()) if (mod.enabled && modRequiresRestart(mod.folder)) mod.folder];
+    }
+
+    static public function checkRestartStatus():Bool {
+        return restartModNames().length > 0;
     }
 
     static public function saveModSettings():Void {
-        var savePath:String = "mod_settings.txt";
-        var file:sys.io.FileOutput = sys.io.File.write(savePath, false);
-        for (info in modInfo) {
-            file.writeString(info.folder + ":" + (info.enabled ? "1" : "0") + "\n");
-        }
-        getModFolders();
-        file.close();
+        var content = new StringBuf();
+        for (info in modInfo)
+            content.add(info.folder + ":" + (info.enabled ? "1" : "0") + "\n");
+        // Do not call getModFolders from here: discovery must never recursively save.
+        sys.io.File.saveContent("mod_settings.txt", content.toString());
     }
 
     static private function loadModSettings():Void {
@@ -386,6 +400,10 @@ typedef ModMetadata = {
 }
 
 class ModScripts {
+    var inMenuHook:Bool = false;
+    var menuSwitchAttempted:Bool = false;
+    var menuSwitchSucceeded:Bool = false;
+    var menuHookError:Bool = false;
 	public var script:hscript.Expr;
 	public var interp = new Interp();
 	public var parser = new Parser();
@@ -480,13 +498,13 @@ class ModScripts {
             return interp.execute(expr);
         });
 
-        interp.variables.set("switchState", function(state:String):Void {
-            var modStatePath = ModPaths.script("data/states/" + state);
-            if (modStatePath != null) {
-                if (ModPaths.exists(modStatePath)) {
-                    FlxG.switchState(Type.createInstance(ModScriptState, [modStatePath]));
-                }
+        interp.variables.set("switchState", function(state:String):Bool {
+            var switched = MenuRouter.switchScriptState(state);
+            if (inMenuHook) {
+                menuSwitchAttempted = true;
+                menuSwitchSucceeded = menuSwitchSucceeded || switched;
             }
+            return switched;
         });
 
         interp.variables.set("openSubState", function(substate:String, pauseGame:Bool = false):Void {
@@ -551,6 +569,30 @@ class ModScripts {
         interp.execute(script);
     }
 
+    /** A successful or intentionally asynchronous mod hook owns the transition.
+        Missing targets, explicit false, and script errors allow a normal fallback. */
+    public function tryMenuHook():Bool {
+        var func = interp.variables.get("goToMenu");
+        if (func == null || !Reflect.isFunction(func)) return false;
+        inMenuHook = true;
+        menuSwitchAttempted = false;
+        menuSwitchSucceeded = false;
+        menuHookError = false;
+        var result:Dynamic = null;
+        try {
+            result = callFunction("goToMenu", []);
+        } catch (error:Dynamic) {
+            menuHookError = true;
+            Logger.log("Error: goToMenu: " + error);
+        }
+        inMenuHook = false;
+        if (menuSwitchSucceeded) return true;
+        if (menuHookError || menuSwitchAttempted || result == false) return false;
+        if (Std.isOfType(result, String)) return MenuRouter.switchScriptState(cast result);
+        // Keep compatibility with hooks using FlxG.switchState or a transition timer.
+        return true;
+    }
+
 	public function callFunction(funcName:String, ?args:Array<Dynamic>):Dynamic {
         if (interp == null) return null;
         if (!interp.variables.exists(funcName)) return null;
@@ -562,6 +604,7 @@ class ModScripts {
 	}
 
 	private function _errorHandler(error:hscript.Expr.Error) {
+        if (inMenuHook) menuHookError = true;
 		var fileName = error.origin;
 		var fn = '$fileName:${error.line}: ';
 		var err = error.toString();
@@ -576,10 +619,10 @@ class ModScriptState extends MusicBeatState {
 	public var parser = new Parser();
 
     override public function new(scriptPath:String) {
+        super();
         this.scriptPath = scriptPath;
         executeScript();
         loadScript();
-        super();
     }
 
     override function create():Void {
@@ -699,13 +742,8 @@ class ModScriptState extends MusicBeatState {
             return interp.execute(expr);
         });
 
-        interp.variables.set("switchState", function(state:String):Void {
-            var modStatePath = ModPaths.script("data/states/" + state);
-            if (modStatePath != null) {
-                if (ModPaths.exists(modStatePath)) {
-                    FlxG.switchState(Type.createInstance(ModScriptState, [modStatePath]));
-                }
-            }
+        interp.variables.set("switchState", function(state:String):Bool {
+            return MenuRouter.switchScriptState(state);
         });
 
         interp.variables.set("openSubState", function(substate:String, pauseGame:Bool = false):Void {
@@ -812,11 +850,11 @@ class ModScriptSubstate extends MusicBeatSubstate {
 	public var parser = new Parser();
 
     override public function new(scriptPath:String) {
+        super();
 		instance = this;
         this.scriptPath = scriptPath;
         executeScript();
         loadScript();
-        super();
         cameras = [FlxG.cameras.list[FlxG.cameras.list.length - 1]];
     }
 
@@ -936,13 +974,8 @@ class ModScriptSubstate extends MusicBeatSubstate {
             return interp.execute(expr);
         });
 
-        interp.variables.set("switchState", function(state:String):Void {
-            var modStatePath = ModPaths.script("data/states/" + state);
-            if (modStatePath != null) {
-                if (ModPaths.exists(modStatePath)) {
-                    FlxG.switchState(Type.createInstance(ModScriptState, [modStatePath]));
-                }
-            }
+        interp.variables.set("switchState", function(state:String):Bool {
+            return MenuRouter.switchScriptState(state);
         });
 
         interp.variables.set("openSubState", function(substate:String, pauseGame:Bool = false):Void {

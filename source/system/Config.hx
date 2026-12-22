@@ -343,23 +343,28 @@ class Config {
 					var fullPath = ModPaths.modPath(modFolder.folder, 'data/options/' + optionJson);
 					if (!ModPaths.exists(fullPath)) continue;
 
-					var jsonContent = ModPaths.readContent(fullPath);
-					var jsonData: OptionsData = haxe.Json.parse(jsonContent);
-					for (item in jsonData.options) {
-						var opt:Option = {
-							name: item.name,
-							value: item.value,
-							isUnselectable: item.isUnselectable,
-							modSource: modFolder.folder,
-							type: item.type == null ? OptionType.BOOL : item.type,
-							values: item.values,
-							min: item.min,
-							max: item.max,
-							step: item.step,
-							description: item.description
-						};
-						var synced:Option = syncCustomOption(opt);
-						found.push(synced);
+					try {
+						var jsonContent = ModPaths.readContent(fullPath);
+						var jsonData: OptionsData = haxe.Json.parse(jsonContent);
+						if (jsonData == null || jsonData.options == null) continue;
+						for (item in jsonData.options) {
+							var opt:Option = {
+								name: item.name,
+								value: item.value,
+								isUnselectable: item.isUnselectable,
+								modSource: modFolder.folder,
+								type: item.type == null ? OptionType.BOOL : item.type,
+								values: item.values,
+								min: item.min,
+								max: item.max,
+								step: item.step,
+								description: item.description
+							};
+							var synced:Option = syncCustomOption(opt);
+							found.push(synced);
+						}
+					} catch (error:Dynamic) {
+						Logger.log("Error: loading mod options " + fullPath + ": " + error);
 					}
 				}
 			}

@@ -1349,6 +1349,10 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     }
 
     override function update(elapsed:Float) {
+        if (system.StateTransition.isBusy()) {
+            super.update(elapsed);
+            return;
+        }
         updateWaveformProgress();
         updatePlayhead();
         var panel = mouseOnPanel();
@@ -2581,7 +2585,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         FlxG.sound.music.onComplete = null;
         FlxG.sound.music.stop();
         if (vocals != null) vocals.stop();
-        FlxG.switchState(new PlayState());
+        system.StateTransition.switchTo(new PlayState());
     }
 
     function playtest():Void {

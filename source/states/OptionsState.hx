@@ -47,17 +47,22 @@ class OptionsState extends MusicBeatState {
 	}
 
 	override function update(elapsed:Float) {
+        if (system.StateTransition.isBusy()) {
+            super.update(elapsed);
+            return;
+        }
         if (controls.UP_P)
 			changeSelection(-1);
 		if (controls.DOWN_P)
 			changeSelection(1);
-		if (controls.ACCEPT)
-			openSelectedOption(options[curSelected]);
+		if (controls.ACCEPT) {
+			var selected = options[curSelected];
+			openSelectedOption(selected);
+			if (selected == 'Exit') return;
+		}
 		if (controls.BACK) {
-			#if sys
-			scriptState.callFunction("goToMenu", []);
-			#end
-            FlxG.switchState(new MainMenuState());
+			system.MenuRouter.open(this);
+			return;
 		}
 		super.update(elapsed);
     }
@@ -69,10 +74,7 @@ class OptionsState extends MusicBeatState {
 			case 'Controls':
 				openSubState(new substates.KeyBindMenu());
 			case 'Exit':
-				#if sys
-				scriptState.callFunction("goToMenu", []);
-				#end
-                FlxG.switchState(new MainMenuState());
+				system.MenuRouter.open(this);
 		}
 	}
 
