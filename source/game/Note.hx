@@ -45,7 +45,7 @@ class Note extends FlxSprite
 	public static var BLUE_NOTE:Int = 1;
 	public static var RED_NOTE:Int = 3;
 
-	public function new(strumTime:Float, noteData:Int, ?prevNote:Note, ?sustainNote:Bool = false, ?noteType:String = "")
+	public function new(strumTime:Float, noteData:Int, ?prevNote:Note, ?sustainNote:Bool = false, ?noteType:String = "", ?visualStage:String, ?visualStepMs:Float, ?visualSpeed:Float)
 	{
 		super();
 
@@ -55,6 +55,8 @@ class Note extends FlxSprite
 		this.prevNote = prevNote;
 		isSustainNote = sustainNote;
 		this.noteType = noteType;
+        // An editor preview can choose a note skin without mutating PlayState globals.
+        var noteStage = visualStage == null ? PlayState.curStage : visualStage;
 
 		x += (Config.middleScroll ? -278 : 48) + 50;
 		// MAKE SURE ITS DEFINITELY OFF SCREEN?
@@ -115,7 +117,7 @@ class Note extends FlxSprite
 			if (isSustainNote && noteJson.alpha != null)
 				alpha = noteJson.alpha;
 		} else {
-		    var daStage:String = PlayState.curStage;
+		    var daStage:String = noteStage;
 
 		    switch (daStage)
 		    {
@@ -212,7 +214,7 @@ class Note extends FlxSprite
 
 			offsetX -= width / 2;
 
-			if (PlayState.curStage.startsWith('school'))
+			if (noteStage != null && noteStage.startsWith('school'))
 				offsetX += 30;
 
 			if (prevNote.isSustainNote)
@@ -229,7 +231,9 @@ class Note extends FlxSprite
 						prevNote.animation.play('redhold');
 				}
 
-				prevNote.scale.y *= Conductor.stepCrochet / 100 * 1.5 * PlayState.SONG.speed;
+				var stepMs = visualStepMs == null ? Conductor.stepCrochet : visualStepMs;
+				var scrollSpeed = visualSpeed == null ? PlayState.SONG.speed : visualSpeed;
+				prevNote.scale.y *= stepMs / 100 * 1.5 * scrollSpeed;
 				prevNote.updateHitbox();
 				// prevNote.setGraphicSize();
 			}

@@ -73,24 +73,47 @@ class ChartingEditorState extends MusicBeatState
 
 	var highlight:FlxSprite;
 
-	var GRID_SIZE:Int = 40;
+	var GRID_SIZE:Int = 48;
+    var panelX:Int;
+    var panelW:Int;
+    var leftW:Int;
+    var chartScreenX:Int;
+    var chartTop:Int = 138;
+    var chartBottom:Int;
+    var songLabel:FlxText;
+    var sectionLabel:FlxText;
+    var leftLaneTitle:FlxText;
+    var rightLaneTitle:FlxText;
+    var leftLaneCharacter:FlxText;
+    var rightLaneCharacter:FlxText;
+    var leftLanePanel:FlxSprite;
+    var rightLanePanel:FlxSprite;
+    var leftLaneBar:FlxSprite;
+    var rightLaneBar:FlxSprite;
+    var sectionMarkers:Map<String, Array<FlxText>> = new Map();
+    var sectionMarkerGroup:FlxTypedGroup<FlxText> = new FlxTypedGroup();
+    var transportTime:FlxText;
+    var playbackBtn:FlxButton;
+    var chartMetrics:FlxText;
+    var chartPosition:FlxText;
+    var statusTxt:FlxText;
+    var timelineCursor:FlxSprite;
+    var playheadGlow:FlxSprite;
+    var activeTabLine:FlxSprite;
 	var gridSnap:Int = 16;
 
 	var dummyArrow:FlxSprite;
 
-	var curRenderedNotes:FlxTypedGroup<Note>;
+	var curRenderedNotes:FlxTypedGroup<FlxSprite>;
 	var curRenderedSustains:FlxTypedGroup<FlxSprite>;
 	var curRenderedEvents:FlxTypedGroup<Event>;
-	var ignoreRenderShit:FlxGroup = new FlxGroup();
+
 
 	var bg:FlxSprite;
-	var gridBG:FlxSprite;
-	var eventGridBG:FlxSprite;
+
 
 	var sectionBGs:FlxTypedGroup<FlxSprite> = new FlxTypedGroup();
-	var eventSectionBGs:FlxTypedGroup<FlxSprite> = new FlxTypedGroup();
 
-	var funnyCamObj:FlxSprite;
 
 	var _song:SwagSong;
 
@@ -98,56 +121,141 @@ class ChartingEditorState extends MusicBeatState
 	var redoStack:Array<String> = [];
 	var historyLimit:Int = 50;
 
-	function snapshotSong():String {
-		return Json.stringify({ song: _song });
-	}
+    var timing:ChartTimeline;
+    var syncingUI:Bool = false;
+    var autosaveDelay:Float = -1;
+    var autosaveEnabled:Bool = true;
+    var selectionNotes:Array<Array<Dynamic>> = [];
+    var selectionEvents:Array<ChartEvent> = [];
+    var noteSources:Map<FlxSprite, Array<Dynamic>> = new Map();
+    var noteSprites:haxe.ds.ObjectMap<Array<Dynamic>, FlxSprite> = new haxe.ds.ObjectMap();
+    var tailSprites:haxe.ds.ObjectMap<Array<Dynamic>, FlxSprite> = new haxe.ds.ObjectMap();
+    var holdCaps:haxe.ds.ObjectMap<Array<Dynamic>, FlxSprite> = new haxe.ds.ObjectMap();
+    var holdCapGroup:FlxTypedGroup<FlxSprite> = new FlxTypedGroup();
+    var eventSprites:haxe.ds.ObjectMap<ChartEvent, Event> = new haxe.ds.ObjectMap();
+    var renderNotes:Array<{data:Array<Dynamic>, time:Float, endTime:Float}> = [];
+    var prefixEnd:Array<Float> = [];
+    var renderEvents:Array<ChartEvent> = [];
+    var noteArt:ChartNoteArt = new ChartNoteArt();
+    var noteArtStage:String = "";
+    var zoomValues:Array<Int> = [25, 50, 75, 100, 125, 150, 200, 250];
+    var zoomIndex:Int = 3;
+    var zoomButton:FlxButton;
+    var viewportBucket:Int = -99999;
+    var gridChunks:Map<String, FlxSprite> = new Map();
+    var gridTextures:Map<String, FlxSprite> = new Map();
+    var gridStyle:String = "";
+    var waveChunks:Map<String, FlxSprite> = new Map();
+    var waveformGroup:FlxTypedGroup<FlxSprite> = new FlxTypedGroup();
+    var iconCache:Map<String, String> = new Map();
+    var headKey:String = "";
+    var hoverTime:Float = 0;
+    var hoverLane:Int = 0;
+    var snapValues:Array<Int> = [4, 8, 12, 16, 24, 32, 48, 64];
+    var loopSection:Bool = false;
+    var loopIndex:Int = 0;
+    var recordMode:Bool = false;
+    var muteVocals:Bool = false;
+    var muteInst:Bool = false;
+    var statusMessage:String = "";
+    var statusTime:Float = 0;
+    var toolsInfo:FlxText;
+    var timelineBG:FlxSprite;
+    var timelineFill:FlxSprite;
+    var jumpStepper:FlxUINumericStepper;
+    var copyStepper:FlxUINumericStepper;
+    var shiftStepper:FlxUINumericStepper;
 
-	function recordUndoState(?clearRedo:Bool = true):Void {
-		undoStack.push(snapshotSong());
-		if (undoStack.length > historyLimit) undoStack.shift();
-		if (clearRedo) redoStack = [];
-	}
+    var songBpmStepper:FlxUINumericStepper;
+    var songSpeedStepper:FlxUINumericStepper;
+    var voicesCheck:FlxUICheckBox;
+    var playerDrop:FlxUIDropDownMenu;
+    var opponentDrop:FlxUIDropDownMenu;
+    var snapDrop:FlxUIDropDownMenu;
+    var totalNotes:Int = 0;
 
-	function recordRedoState():Void {
-		redoStack.push(snapshotSong());
-		if (redoStack.length > historyLimit) redoStack.shift();
-	}
+    function snapshotSong():String {
+        return Json.stringify({song: _song});
+    }
 
-	function restoreSongState(state:String):Void {
-		var parsed:Dynamic = Json.parse(state);
-		_song = parsed.song;
-		if (_song.events == null) _song.events = [];
-		if (_song.notes == null) _song.notes = [];
-		if (_song.notes.length == 0) {
-			_song.notes = [{
-				lengthInSteps: 16,
-				bpm: _song.bpm,
-				changeBPM: false,
-				mustHitSection: true,
-				sectionNotes: [],
-				typeOfSection: 0,
-				altAnim: false
-			}];
-		}
-		if (curSection >= _song.notes.length) curSection = _song.notes.length - 1;
-		if (curSection < 0) curSection = 0;
-		updateGrid();
-		updateSectionUI();
-	}
+    function recordUndoState(?clearRedo:Bool = true):Void {
+        var snapshot = snapshotSong();
+        if (undoStack.length == 0 || undoStack[undoStack.length - 1] != snapshot)
+            undoStack.push(snapshot);
+        if (undoStack.length > historyLimit) undoStack.shift();
+        if (clearRedo) redoStack = [];
+        scheduleAutosave();
+    }
 
-	function undo():Void {
-		if (undoStack.length == 0) return;
-		recordRedoState();
-		var state:String = undoStack.pop();
-		restoreSongState(state);
-	}
+    function scheduleAutosave():Void {
+        if (autosaveEnabled) autosaveDelay = 0.75;
+    }
 
-	function redo():Void {
-		if (redoStack.length == 0) return;
-		recordUndoState(false);
-		var state:String = redoStack.pop();
-		restoreSongState(state);
-	}
+    function restoreSongState(state:String):Void {
+        _song = cast Json.parse(state).song;
+        normalizeSong();
+        clearSelection();
+        curSelectedNote = null;
+        curSelectedEvents = [];
+        tempBpm = _song.bpm;
+        rebuildTiming();
+        curSection = Std.int(FlxMath.bound(curSection, 0, _song.notes.length - 1));
+        loopIndex = curSection;
+        syncSongUI();
+        changeSection(curSection);
+        updateGrid();
+        scheduleAutosave();
+    }
+
+    function undo():Void {
+        var current = snapshotSong();
+        while (undoStack.length > 0 && undoStack[undoStack.length - 1] == current) undoStack.pop();
+        if (undoStack.length == 0) { showStatus("Nothing to undo"); return; }
+        redoStack.push(current);
+        restoreSongState(undoStack.pop());
+        showStatus("Undo");
+    }
+
+    function redo():Void {
+        if (redoStack.length == 0) { showStatus("Nothing to redo"); return; }
+        recordUndoState(false);
+        restoreSongState(redoStack.pop());
+        showStatus("Redo");
+    }
+
+    function normalizeSong():Void {
+        if (!(_song.bpm > 0) || !Math.isFinite(_song.bpm)) _song.bpm = 100;
+        if (_song.notes == null) _song.notes = [];
+        if (_song.events == null) _song.events = [];
+        _song.events = _song.events.filter(function(e) return e != null && e.event != null);
+        if (_song.notes.length == 0) addSection();
+        for (section in _song.notes) {
+            if (Reflect.hasField(section, "sectionBeats")) {
+                var beats:Float = Reflect.field(section, "sectionBeats");
+                section.lengthInSteps = Std.int(beats * 4);
+                Reflect.deleteField(section, "sectionBeats");
+            }
+            if (!(section.lengthInSteps > 0)) section.lengthInSteps = 16;
+            if (!(section.bpm > 0) || !Math.isFinite(section.bpm)) section.bpm = _song.bpm;
+            if (section.sectionNotes == null) section.sectionNotes = [];
+            for (note in section.sectionNotes) {
+                note[2] = holdLength(cast note);
+            }
+        }
+    }
+
+    function rebuildTiming():Void {
+        timing = new ChartTimeline(_song.bpm, _song.notes);
+        Conductor.mapBPMChanges(_song);
+        clearGridChunks();
+        viewportBucket = -99999;
+        Conductor.changeBPM(15000.0 / timing.stepMs(curSection));
+    }
+
+    function showStatus(message:String):Void {
+        statusMessage = message;
+        statusTime = 3;
+    }
 
 	var typingShit:FlxInputText;
 	/*
@@ -169,93 +277,62 @@ class ChartingEditorState extends MusicBeatState
     var startMousePos:FlxPoint = new FlxPoint();
     var isSelecting:Bool = false;
 
-    var selectedNotesGroup:Array<Note> = [];
+
 	var oldSelectionData:Array<{time:Float, data:Int}> = [];
 	var selectShader:SelectionShader = new SelectionShader();
 	var copyBuffer:Array<Array<Dynamic>> = [];
 
-    var selectedEventsGroup:Array<Event> = [];
-    var copyBufferEvents:Array<Dynamic> = [];
 
-    var waveformSprite:FlxSprite;
+    var copyBufferEvents:Array<Array<Dynamic>> = [];
+
+
     var showWaveform:Bool = false;
-	var waveColor:Int = 0xFF6666FF;
-	var wavData:Array<Array<Array<Float>>> = [[[0], [0]], [[0], [0]]];
+    var waveSource:String = "Voices";
+    var waveRenderKey:String = "";
+    var audioSong:String = "";
+    var waveStatus:FlxText;
+    var waveSourceButton:FlxButton;
+    var audioWaveforms:Map<String, ChartAudioWaveform> = new Map();
 
 	override function create()
 	{
 		curSection = lastSection;
 
-		bg = new FlxSprite().loadGraphic(Paths.image('menuDesat'));
+		bg = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, ChartEditorTheme.BG);
         bg.scrollFactor.set(0, 0);
-        bg.color = 0xFF303030;
-		add(bg);
+        add(bg);
 
-		gridBG = FlxGridOverlay.create(GRID_SIZE, GRID_SIZE, GRID_SIZE * 8, GRID_SIZE * 16);
+        panelW = Std.int(Math.max(452, Math.min(504, FlxG.width * 0.39)));
+        panelX = FlxG.width - panelW - 18;
+        leftW = Std.int(Math.max(190, Math.min(268, panelX - GRID_SIZE * 9 - 52)));
+        var areaLeft = 18 + leftW + 8;
+        var areaRight = panelX - 8;
+        chartScreenX = Std.int((areaLeft + areaRight - GRID_SIZE * 9) / 2) + GRID_SIZE;
+        chartBottom = FlxG.height - 38;
 
-		eventGridBG = FlxGridOverlay.create(GRID_SIZE, GRID_SIZE, GRID_SIZE, GRID_SIZE * 16);
-		eventGridBG.x -= GRID_SIZE;
-
-        var invisEventGridBG1 = FlxGridOverlay.create(GRID_SIZE, GRID_SIZE, GRID_SIZE, GRID_SIZE * 16);
-		invisEventGridBG1.x -= GRID_SIZE;
-        invisEventGridBG1.y = (eventGridBG.height * -1);
-        invisEventGridBG1.alpha = 0.75;
-        eventSectionBGs.add(invisEventGridBG1);
-
-        eventSectionBGs.add(eventGridBG);
-
-        var invisEventGridBG2 = FlxGridOverlay.create(GRID_SIZE, GRID_SIZE, GRID_SIZE, GRID_SIZE * 16);
-		invisEventGridBG2.x -= GRID_SIZE;
-        invisEventGridBG2.y = eventGridBG.height;
-        invisEventGridBG2.alpha = 0.75;
-
-        eventSectionBGs.add(invisEventGridBG2);
-        add(eventSectionBGs);
-
-		var invisGridBG1 = FlxGridOverlay.create(GRID_SIZE, GRID_SIZE, GRID_SIZE * 8, GRID_SIZE * 16);
-		invisGridBG1.y = (gridBG.height * -1);
-		invisGridBG1.alpha = 0.75;
-		sectionBGs.add(invisGridBG1);
-
-		sectionBGs.add(gridBG);
-
-		var invisGridBG2 = FlxGridOverlay.create(GRID_SIZE, GRID_SIZE, GRID_SIZE * 8, GRID_SIZE * 16);
-		invisGridBG2.y = gridBG.height;
-		invisGridBG2.alpha = 0.75;
-		
-		sectionBGs.add(invisGridBG2);
-
-		add(sectionBGs);
+        add(sectionBGs);
+        add(waveformGroup);
+        add(sectionMarkerGroup);
 
 		leftIcon = new HealthIcon('bf');
 		rightIcon = new HealthIcon('dad');
-		leftIcon.scrollFactor.set(1, 1);
-		rightIcon.scrollFactor.set(1, 1);
+		leftIcon.scrollFactor.set();
+        rightIcon.scrollFactor.set();
 
-		leftIcon.setGraphicSize(0, 45);
-		rightIcon.setGraphicSize(0, 45);
+		leftIcon.setGraphicSize(32, 32);
+        leftIcon.updateHitbox();
+        rightIcon.setGraphicSize(32, 32);
+        rightIcon.updateHitbox();
 
-		leftIcon.setPosition(0, -100);
-		rightIcon.setPosition(gridBG.width / 2, -100);
+		leftIcon.setPosition(chartScreenX + 5, 86);
+		rightIcon.setPosition(chartScreenX + GRID_SIZE * 4 + 5, 86);
 
-		var gridBlackLine:FlxSprite = new FlxSprite(gridBG.x + gridBG.width / 2, gridBG.height * -1).makeGraphic(2, Std.int(gridBG.height * 3), FlxColor.BLACK);
-		add(gridBlackLine);
-
-		var gridEventLine:FlxSprite = new FlxSprite(0, gridBG.height * -1).makeGraphic(2, Std.int(gridBG.height * 3), FlxColor.BLACK);
-		add(gridEventLine);
-
-        waveformSprite = new FlxSprite(gridBG.x, gridBG.y - gridBG.height); 
-        waveformSprite.makeGraphic(Std.int(gridBG.width), Std.int(gridBG.height * 3), 0x00000000);
-		waveformSprite.antialiasing = true;
-		waveformSprite.alpha = 0.8;
-        add(waveformSprite);
-
-		curRenderedNotes = new FlxTypedGroup<Note>();
+        curRenderedNotes = new FlxTypedGroup<FlxSprite>();
 		curRenderedEvents = new FlxTypedGroup<Event>();
 		curRenderedSustains = new FlxTypedGroup<FlxSprite>();
 
 		if (PlayState.SONG != null)
-			_song = PlayState.SONG;
+			_song = cast Json.parse(Json.stringify(PlayState.SONG));
 		else
 		{
 			_song = {
@@ -271,103 +348,80 @@ class ChartingEditorState extends MusicBeatState
 			};
 		}
 
-		// psych chart
-        if (_song != null && _song.notes != null)
-        {
-            for (section in _song.notes)
-            {
-                if (Reflect.hasField(section, "sectionBeats")) 
-                {
-                    var beats:Float = Reflect.field(section, "sectionBeats");
-                    section.lengthInSteps = Std.int(beats * 4);
-                    Reflect.deleteField(section, "sectionBeats");
-                }
-            }
-        }
+        normalizeSong();
+        curSection = Std.int(FlxMath.bound(lastSection, 0, _song.notes.length - 1));
+        FlxG.mouse.visible = true;
+        FlxG.save.bind('funkin', 'ninjamuffin99');
+        tempBpm = _song.bpm;
+        rebuildTiming();
+        loadSong(_song.song);
+        updateGrid();
 
-		FlxG.mouse.visible = true;
-		FlxG.save.bind('funkin', 'ninjamuffin99');
+        // The camera follows the playhead only; its horizontal center leaves room
+        // for the fixed inspector and transport panels.
+        playheadGlow = new FlxSprite(-GRID_SIZE, 50).makeGraphic(GRID_SIZE * 9, 8, ChartEditorTheme.ACCENT);
+        playheadGlow.alpha = 0.14;
+        add(playheadGlow);
+        strumLine = new FlxSprite(-GRID_SIZE, 50).makeGraphic(GRID_SIZE * 9, 2, ChartEditorTheme.ACCENT);
+        add(strumLine);
 
-		tempBpm = _song.bpm;
-
-		addSection();
-
-		// sections = _song.notes;
-
-		updateGrid();
-
-		loadSong(_song.song);
-		Conductor.changeBPM(_song.bpm);
-		Conductor.mapBPMChanges(_song);
-
-		recordUndoState();
-
-		bpmTxt = new FlxText(1000, 50, 0, "", 16);
-		bpmTxt.scrollFactor.set();
-		add(bpmTxt);
-
-		strumLine = new FlxSprite(-40, 50).makeGraphic(Std.int(gridBG.width + eventGridBG.width), 4);
-		add(strumLine);
-
-		funnyCamObj = new FlxSprite(0, 50).makeGraphic(Std.int(FlxG.width / 2), 4);
-		funnyCamObj.alpha = 0;
-		add(funnyCamObj);
-
-		dummyArrow = new FlxSprite().makeGraphic(GRID_SIZE, GRID_SIZE);
-		add(dummyArrow);
+        dummyArrow = new FlxSprite().makeGraphic(GRID_SIZE, GRID_SIZE, ChartEditorTheme.ACCENT);
+        dummyArrow.visible = false;
+        add(dummyArrow);
 
 		var tabs = [
 			{name: "Song", label: 'Song'},
 			{name: "Section", label: 'Section'},
 			{name: "Note", label: 'Note'},
-			{name: "Events", label: 'Events'}
+			{name: "Events", label: 'Events'},
+            {name: "Tools", label: "Tools"}
 		];
 
-		UI_box = new FlxUITabMenu(null, tabs, true);
-
-		UI_box.resize(300, 400);
-		UI_box.x = FlxG.width / 2;
-		UI_box.y = 20;
-		add(UI_box);
-
-		var undoBtn:FlxButton = new FlxButton(10, 10, "Undo", function() undo());
-		undoBtn.scrollFactor.set(0, 0);
-		undoBtn.setGraphicSize(64, 24);
-		add(undoBtn);
-
-		var redoBtn:FlxButton = new FlxButton(80, 10, "Redo", function() redo());
-		redoBtn.scrollFactor.set(0, 0);
-		redoBtn.setGraphicSize(64, 24);
-		add(redoBtn);
-
-		//var scriptBtn:FlxButton = new FlxButton(150, 10, "Script", function() {
-		//	FlxG.switchState(new states.editors.script.ScriptEditorState());
-		//});
-		//scriptBtn.scrollFactor.set(0, 0);
-		//scriptBtn.setGraphicSize(64, 24);
-		//add(scriptBtn);
+        UI_box = new FlxUITabMenu(null, tabs, true);
+        UI_box.resize(panelW, chartBottom - 84);
+        UI_box.x = panelX;
+        UI_box.y = 84;
+        ChartEditorTheme.skinMenu(UI_box, ["Song", "Section", "Note", "Events", "Tools"]);
+        UI_box.scrollFactor.set();
+        add(UI_box);
 
 		addSongUI();
 		addSectionUI();
 		addNoteUI();
 		addEventsUI();
+        addToolsUI();
         updateHeads();
-        changeSection();
+        changeSection(curSection);
 
 		add(curRenderedSustains);
+        add(holdCapGroup);
 		add(curRenderedNotes);
+
 		add(curRenderedEvents);
-		add(ignoreRenderShit);
+
 
 		add(leftIcon);
 		add(rightIcon);
 
-        selectionBox = new FlxSprite().makeGraphic(1, 1, FlxColor.BLUE);
-        selectionBox.alpha = 0.3;
+        selectionBox = new FlxSprite().makeGraphic(1, 1, ChartEditorTheme.ACCENT);
+        selectionBox.color = 0xFF6CB8FF;
+        selectionBox.alpha = 0.16;
         selectionBox.visible = false;
         add(selectionBox);
 
-		super.create();
+        // All fixed chrome draws over the scrolling chart.
+        remove(UI_box, true);
+        addTransportUI();
+        add(UI_box);
+        remove(leftIcon, true);
+        remove(rightIcon, true);
+        add(leftIcon);
+        add(rightIcon);
+        activeTabLine = fixedSprite(ChartEditorTheme.box(panelX, UI_box.y + 20, 1, 2, ChartEditorTheme.ACCENT, 0));
+        activeTabLine.origin.set(0, 0);
+        updateHeads();
+        updateInterface();
+        super.create();
 	}
 
 	var eventDropDown:FlxUIDropDownMenu;
@@ -398,7 +452,7 @@ class ChartingEditorState extends MusicBeatState
 						if (eventJson != null && eventJson.endsWith('.json')) {
 							var jsonContent = ModPaths.readContent(ModPaths.modPath(modFolder.folder, 'data/events/' + eventJson));
 							var parsedData:Dynamic = haxe.Json.parse(jsonContent);
-							if (Std.is(parsedData, Array)) {
+							if (Std.isOfType(parsedData, Array)) {
 								var eventArray:Array<Dynamic> = cast parsedData;
 								for (event in eventArray) {
 									var eventData:EventListData = {
@@ -428,48 +482,46 @@ class ChartingEditorState extends MusicBeatState
 		}
 		#end
 
-		eventVar1 = new FlxUIInputText(10, 70);
-		var eventVar1InfoText = new FlxText(eventVar1.x, eventVar1.y - 20);
+        var half = Std.int((panelW - 44) / 2);
+        eventVar1 = ChartEditorTheme.input(16, 136, panelW - 32);
+        var eventVar1InfoText = ChartEditorTheme.caption(16, 115, panelW - 32, "VALUE 1");
 
-		eventVar2 = new FlxUIInputText(10, 120);
-		var eventVar2InfoText = new FlxText(eventVar2.x, eventVar2.y - 20);
+        eventVar2 = ChartEditorTheme.input(16, 209, panelW - 32);
+        var eventVar2InfoText = ChartEditorTheme.caption(16, 188, panelW - 32, "VALUE 2");
 
-		var eventInstructionText = new FlxText(10, 170, 280);
-		eventInstructionText.setFormat(null, 8, FlxColor.WHITE, "left");
-		eventInstructionText.text = "Left click to add or remove an event.\nRight click to edit events.\nClick 'Update' to save Event Changes.\nPlacing an event also saves.\n\nUse 'Add New Event' to\nadd multiple events to the same note.\n\nUse 'Next Event' to switch between\nevents of the same strumtime.\n\nUse 'Remove Event' to delete the current event.";
+        var eventInstructionText = ChartEditorTheme.text(16, 378, panelW - 32,
+            "Select an event type, then click the event lane to place it. Right-click a marker to edit its values.", 13, ChartEditorTheme.MUTED);
 
-		eventDropDown = new FlxUIDropDownMenu(10, 20, FlxUIDropDownMenu.makeStrIdLabelArray(eventNames, true), function(selectedLabel:String) {
-			if (curSelectedEvents.length > 0) {
-				var selected = curSelectedEvents[curEditingEventIndex];
-				selected.event = eventNames[Std.parseInt(selectedLabel)];
+        eventDropDown = ChartEditorTheme.dropdown(16, 68, panelW - 32, eventNames, function(id:String) {
+            var index = Std.parseInt(id);
+            if (index != null && index >= 0 && index < events.length) {
+                var ev = events[index];
+                eventVar1InfoText.text = ev.var1Hint == null ? "VALUE 1" : ev.var1Hint;
+                eventVar2InfoText.text = ev.var2Hint == null ? "VALUE 2" : ev.var2Hint;
+                eventInstructionText.text = ev.info == null ? "" : ev.info;
+            }
+        });
+        if (eventNames.length > 0) eventDropDown.selectedLabel = eventNames[0];
 
-				for (event in events) {
-					if (event != null && event.eventName.toLowerCase() == selected.event.toLowerCase()) {
-						eventVar1InfoText.text = event.var1Hint;
-						eventVar2InfoText.text = event.var2Hint;
-						eventInstructionText.text = event.info;
-						break;
-					}
-				}
-			}
-		});
-
-		var saveButton:FlxButton = new FlxButton(200, 20, "Update", function() {
+		var saveButton:FlxButton = ChartEditorTheme.button(16, 263, half, 34, "Update Event", function() {
 			if (curSelectedEvents.length > 0) {
 				recordUndoState();
 				var selected = curSelectedEvents[curEditingEventIndex];
 				selected.event = eventDropDown.selectedLabel;
 				selected.variable1 = eventVar1.text;
 				selected.variable2 = eventVar2.text;
-			}
-		});
+                updateGrid();
+                showStatus("Event updated");
+            }
+        }, "primary");
 
-		var addNewEventButton = new FlxButton(200, 60, "Add New Event", function() {
+		var addNewEventButton = ChartEditorTheme.button(28 + half, 263, half, 34, "Add Event", function() {
             recordUndoState();
             var noteStrum:Float = (curSelectedEvents.length > 0) 
                 ? curSelectedEvents[curEditingEventIndex].strumtime 
-                : getStrumTime(dummyArrow.y) + sectionStartTime();
+                : snappedPlayhead();
 
+            ensureSections(noteStrum);
             var newEvent:ChartEvent = {
                 strumtime: noteStrum,
                 event: eventDropDown.selectedLabel,
@@ -484,20 +536,22 @@ class ChartingEditorState extends MusicBeatState
 
             curSelectedEvents = _song.events.filter(function(e) return Math.abs(e.strumtime - noteStrum) < 2);
             curEditingEventIndex = curSelectedEvents.length - 1;
+            selectionEvents = [newEvent];
+            selectionNotes = [];
+            curSelectedNote = null;
 
-			updateGrid();
-			autosaveSong();
+            updateGrid();
 			loadCurEvent();
 		});
 
-		var nextEventButton = new FlxButton(200, 100, "Next Event", function() {
+		var nextEventButton = ChartEditorTheme.button(16, 310, half, 34, "Next Event", function() {
 			if (curSelectedEvents.length > 1) {
 				curEditingEventIndex = (curEditingEventIndex + 1) % curSelectedEvents.length;
 				loadCurEvent();
 			}
 		});
 
-		var removeEventButton = new FlxButton(200, 140, "Remove Event", function() {
+		var removeEventButton = ChartEditorTheme.button(28 + half, 310, half, 34, "Remove Event", function() {
 			if (curSelectedEvents.length > 0) {
                 recordUndoState();
                 var selected = curSelectedEvents[curEditingEventIndex];
@@ -513,30 +567,40 @@ class ChartingEditorState extends MusicBeatState
 
                 updateGrid();
                 loadCurEvent();
-                autosaveSong();
-			}
-		});
+            }
+        }, "danger");
 
-		loadCurEvent = function() {
+        loadCurEvent = function() {
 			if (curSelectedEvents.length > 0) {
 				var selected = curSelectedEvents[curEditingEventIndex];
 				eventDropDown.selectedLabel = selected.event;
+                if (eventNames.indexOf(selected.event) < 0) {
+                    // Unknown mod events retain their identifier and values when opened.
+                    eventNames.push(selected.event);
+                    events.push({eventName: selected.event, info: "Custom event"});
+                    eventDropDown.setData(FlxUIDropDownMenu.makeStrIdLabelArray(eventNames, true));
+                    ChartEditorTheme.skinDropdown(eventDropDown);
+                    eventDropDown.selectedLabel = selected.event;
+                }
 
-				eventVar1.text = selected.variable1;
-				eventVar2.text = selected.variable2;
+				eventVar1.text = selected.variable1 == null ? "" : selected.variable1;
+                eventVar2.text = selected.variable2 == null ? "" : selected.variable2;
 
 				for (event in events) {
-					if (event != null && event.eventName.toLowerCase() == eventNames[eventNames.indexOf(selected.event)].toLowerCase()) {
-						eventVar1InfoText.text = event.var1Hint;
-						eventVar2InfoText.text = event.var2Hint;
-						eventInstructionText.text = event.info;
+					if (event != null && event.eventName.toLowerCase() == selected.event.toLowerCase()) {
+						eventVar1InfoText.text = event.var1Hint == null ? "" : event.var1Hint;
+                        eventVar2InfoText.text = event.var2Hint == null ? "" : event.var2Hint;
+                        eventInstructionText.text = event.info == null ? "" : event.info;
 						break;
 					}
 				}
 			}
 		}
 
-		tab_events.add(eventVar1);
+        tab_events.add(ChartEditorTheme.heading(16, 14, panelW - 32, "Event properties"));
+        tab_events.add(ChartEditorTheme.caption(16, 48, panelW - 32, "EVENT TYPE"));
+        tab_events.add(ChartEditorTheme.caption(16, 355, panelW - 32, "DESCRIPTION"));
+        tab_events.add(eventVar1);
 		tab_events.add(eventVar2);
 		tab_events.add(eventVar1InfoText);
 		tab_events.add(eventVar2InfoText);
@@ -554,63 +618,41 @@ class ChartingEditorState extends MusicBeatState
     var stageInput:FlxUIInputText;
 	var gfInput:FlxUIInputText;
 
-	function addSongUI():Void
-	{
-		var UI_songTitle = new FlxUIInputText(10, 10, 70, _song.song, 8);
-		typingShit = UI_songTitle;
+    function addSongUI():Void
+    {
+        var tab = new FlxUI(null, UI_box);
+        tab.name = "Song";
+        var half = Std.int((panelW - 44) / 2);
+        tab.add(ChartEditorTheme.heading(16, 14, panelW - 32, "Song properties"));
+        tab.add(ChartEditorTheme.caption(16, 48, panelW - 32, "SONG NAME"));
+        var UI_songTitle = ChartEditorTheme.input(16, 68, panelW - 32, _song.song);
+        typingShit = UI_songTitle;
+        tab.add(UI_songTitle);
 
-		var check_voices = new FlxUICheckBox(10, 25, null, null, "Has voice track", 100);
-		check_voices.checked = _song.needsVoices;
-		// _song.needsVoices = check_voices.checked;
-		check_voices.callback = function()
-		{
-			_song.needsVoices = check_voices.checked;
-		};
-
-		var check_mute_inst = new FlxUICheckBox(10, 200, null, null, "Mute Instrumental (in editor)", 100);
-		check_mute_inst.checked = false;
-		check_mute_inst.callback = function()
-		{
-			var vol:Float = 1;
-
-			if (check_mute_inst.checked)
-				vol = 0;
-
-			FlxG.sound.music.volume = vol;
-		};
-
-        var check_waveform = new FlxUICheckBox(10, 220, null, null, "Show Waveform (vocals)", 100);
-        check_waveform.checked = showWaveform;
-        check_waveform.callback = function()
-        {
-            showWaveform = check_waveform.checked;
+        var check_voices = ChartEditorTheme.check(16, 108, "Has voice track", 200);
+        check_voices.checked = _song.needsVoices;
+        voicesCheck = check_voices;
+        check_voices.callback = function() {
+            if (syncingUI || _song.needsVoices == check_voices.checked) return;
+            recordUndoState();
+            _song.needsVoices = check_voices.checked;
+            if (!_song.needsVoices && vocals != null) vocals.pause();
+            if (_song.needsVoices && vocals != null && vocals.length > 0) {
+                vocals.time = FlxG.sound.music.time;
+                if (FlxG.sound.music.playing) vocals.play();
+            }
             updateGrid();
         };
+        tab.add(check_voices);
 
-		var saveButton:FlxButton = new FlxButton(110, 8, "Save", function()
-		{
-			saveLevel();
-		});
-
-		var reloadSong:FlxButton = new FlxButton(saveButton.x + saveButton.width + 10, saveButton.y, "Reload Audio", function()
-		{
-			loadSong(_song.song);
-		});
-
-		var reloadSongJson:FlxButton = new FlxButton(reloadSong.x, saveButton.y + 30, "Reload JSON", function()
-		{
-			loadJson(_song.song.toLowerCase());
-		});
-
-		var loadAutosaveBtn:FlxButton = new FlxButton(reloadSongJson.x, reloadSongJson.y + 30, 'load autosave', loadAutosave);
-
-		var stepperSpeed:FlxUINumericStepper = new FlxUINumericStepper(10, 80, 0.1, 1, 0.1, 10, 1);
-		stepperSpeed.value = _song.speed;
-		stepperSpeed.name = 'song_speed';
-
-		var stepperBPM:FlxUINumericStepper = new FlxUINumericStepper(10, 65, 1, 1, 1, 339, 0);
-		stepperBPM.value = Conductor.bpm;
-		stepperBPM.name = 'song_bpm';
+        tab.add(ChartEditorTheme.caption(16, 150, half, "BASE BPM"));
+        tab.add(ChartEditorTheme.caption(28 + half, 150, half, "SCROLL SPEED"));
+        songBpmStepper = ChartEditorTheme.stepper(16, 172, 1, _song.bpm, 1, 339);
+        songBpmStepper.name = "song_bpm";
+        songSpeedStepper = ChartEditorTheme.stepper(28 + half, 172, 0.1, _song.speed, 0.1, 10, 1);
+        songSpeedStepper.name = "song_speed";
+        tab.add(songBpmStepper);
+        tab.add(songSpeedStepper);
 
 		#if sys
  		var directories:Array<String> = [ModPaths.modFolder('data/characters/'), Paths.getPreloadPath('data/characters/')];
@@ -643,58 +685,75 @@ class ChartingEditorState extends MusicBeatState
  		}
  		#end
 
-		var player1DropDown = new FlxUIDropDownMenu(10, 120, FlxUIDropDownMenu.makeStrIdLabelArray(characters, true), function(character:String)
-		{
-			_song.player1 = characters[Std.parseInt(character)];
+
+        if (characters.length == 0) characters = [_song.player1, _song.player2];
+        tab.add(ChartEditorTheme.caption(16, 222, half, "PLAYER"));
+        tab.add(ChartEditorTheme.caption(28 + half, 222, half, "OPPONENT"));
+        playerDrop = ChartEditorTheme.dropdown(16, 242, half, characters, function(id:String) {
+            if (syncingUI) return;
+            recordUndoState();
+            _song.player1 = characters[Std.parseInt(id)];
             updateHeads();
-		});
-		player1DropDown.selectedLabel = _song.player1;
-
-        var playerText:FlxText = new FlxText(player1DropDown.x, player1DropDown.y - 15, FlxG.width, "Player", 8);
-
-		var player2DropDown = new FlxUIDropDownMenu(140, 120, FlxUIDropDownMenu.makeStrIdLabelArray(characters, true), function(character:String)
-		{
-			_song.player2 = characters[Std.parseInt(character)];
+        });
+        playerDrop.selectedLabel = _song.player1;
+        opponentDrop = ChartEditorTheme.dropdown(28 + half, 242, half, characters, function(id:String) {
+            if (syncingUI) return;
+            recordUndoState();
+            _song.player2 = characters[Std.parseInt(id)];
             updateHeads();
-		});
+        });
+        opponentDrop.selectedLabel = _song.player2;
 
-		player2DropDown.selectedLabel = _song.player2;
+        tab.add(ChartEditorTheme.caption(16, 295, half, "STAGE"));
+        tab.add(ChartEditorTheme.caption(28 + half, 295, half, "GF VERSION"));
+        stageInput = ChartEditorTheme.input(16, 316, half, _song.stage == null ? "" : _song.stage);
+        gfInput = ChartEditorTheme.input(28 + half, 316, half, _song.gfVersion == null ? "" : _song.gfVersion);
+        tab.add(stageInput);
+        tab.add(gfInput);
 
-        var opponentText:FlxText = new FlxText(player2DropDown.x, player2DropDown.y - 15, FlxG.width, "Opponent", 8);
+        tab.add(ChartEditorTheme.caption(16, 366, panelW - 32, "AUDIO PREVIEW"));
+        var check_mute_inst = ChartEditorTheme.check(16, 389, "Mute instrumental", 200);
+        check_mute_inst.checked = muteInst;
+        check_mute_inst.callback = function() {
+            muteInst = check_mute_inst.checked;
+            FlxG.sound.music.volume = muteInst ? 0 : 0.6;
+        };
+        tab.add(check_mute_inst);
+        var check_waveform = ChartEditorTheme.check(16, 421, "Show waveform", 250);
+        check_waveform.checked = showWaveform;
+        check_waveform.callback = function() {
+            showWaveform = check_waveform.checked;
+            updateWaveformProgress();
+            positionViewport(FlxG.sound.music.time);
+        };
+        tab.add(check_waveform);
+        waveSourceButton = ChartEditorTheme.button(panelW - 142, 415, 126, 28,
+            "Vocals", function() {
+                waveSource = waveSource == "Voices" ? "Inst" : "Voices";
+                waveSourceButton.label.text = waveSource == "Voices" ? "Vocals" : "Instrumental";
+                updateWaveformProgress();
+                positionViewport(FlxG.sound.music.time);
+            });
+        tab.add(waveSourceButton);
+        waveStatus = ChartEditorTheme.caption(16, 445, panelW - 32, "");
+        tab.add(waveStatus);
 
-        stageInput = new FlxUIInputText(10, 160, 120, _song.stage != null ? _song.stage : "", 8);
-		var opText:FlxText = new FlxText(stageInput.x, stageInput.y - 15, FlxG.width, "Stage", 8);
+        var w = Std.int((panelW - 48) / 3);
+        tab.add(ChartEditorTheme.button(16, 467, w, 32, "Reload Audio", function() {
+            loadSong(_song.song);
+            changeSection(curSection);
+            updateGrid();
+        }));
+        tab.add(ChartEditorTheme.button(24 + w, 467, w, 32, "Reload JSON", function() loadJson(_song.song.toLowerCase())));
+        tab.add(ChartEditorTheme.button(32 + 2 * w, 467, w, 32, "Load Autosave", loadAutosave));
+        // Dropdowns paint last so open choices remain visible over form rows.
+        tab.add(playerDrop);
+        tab.add(opponentDrop);
 
-        gfInput = new FlxUIInputText(140, 160, 120, _song.gfVersion != null ? _song.gfVersion : "", 8);
-		var opText2:FlxText = new FlxText(gfInput.x, gfInput.y - 15, FlxG.width, "Gf", 8);
-
-		var tab_group_song = new FlxUI(null, UI_box);
-		tab_group_song.name = "Song";
-		tab_group_song.add(UI_songTitle);
-
-		tab_group_song.add(check_voices);
-		tab_group_song.add(check_mute_inst);
-		tab_group_song.add(check_waveform);
-		tab_group_song.add(saveButton);
-		tab_group_song.add(reloadSong);
-		tab_group_song.add(reloadSongJson);
-		tab_group_song.add(loadAutosaveBtn);
-		tab_group_song.add(stepperBPM);
-		tab_group_song.add(stepperSpeed);
-		tab_group_song.add(stageInput);
-		tab_group_song.add(opText);
-		tab_group_song.add(gfInput);
-		tab_group_song.add(opText2);
-		tab_group_song.add(player1DropDown);
-		tab_group_song.add(playerText);
-		tab_group_song.add(player2DropDown);
-		tab_group_song.add(opponentText);
-
-		UI_box.addGroup(tab_group_song);
-		UI_box.scrollFactor.set();
-
-		FlxG.camera.follow(funnyCamObj);
-	}
+        UI_box.addGroup(tab);
+        UI_box.scrollFactor.set();
+        FlxG.camera.follow(null);
+    }
 
 	var stepperLength:FlxUINumericStepper;
 	var check_mustHitSection:FlxUICheckBox;
@@ -702,123 +761,170 @@ class ChartingEditorState extends MusicBeatState
 	var stepperSectionBPM:FlxUINumericStepper;
 	var check_altAnim:FlxUICheckBox;
 
-    function addSectionUI():Void
-    {
-        var tab_group_section = new FlxUI(null, UI_box);
-        tab_group_section.name = 'Section';
-
-        var textLength:FlxText = new FlxText(5, 10, 0, "Section Length:");
-        stepperLength = new FlxUINumericStepper(10, 25, 4, 16, 4, 999, 0);
+    function addSectionUI():Void {
+        var tab = new FlxUI(null, UI_box);
+        tab.name = "Section";
+        var half = Std.int((panelW - 44) / 2);
+        tab.add(ChartEditorTheme.heading(16, 14, panelW - 32, "Section properties"));
+        tab.add(ChartEditorTheme.caption(16, 52, half, "LENGTH (STEPS)"));
+        tab.add(ChartEditorTheme.caption(28 + half, 52, half, "SECTION BPM"));
+        stepperLength = ChartEditorTheme.stepper(16, 74, 4, 16, 4, 999);
         stepperLength.name = "section_length";
+        stepperSectionBPM = ChartEditorTheme.stepper(28 + half, 74, 1, Conductor.bpm, 1, 999);
+        stepperSectionBPM.name = "section_bpm";
+        tab.add(stepperLength);
+        tab.add(stepperSectionBPM);
 
-        check_mustHitSection = new FlxUICheckBox(10, 55, null, null, "Must Hit Section", 100);
-        check_mustHitSection.name = 'check_mustHit';
+        check_mustHitSection = ChartEditorTheme.check(16, 126, "Must hit section", 225);
+        check_mustHitSection.name = "check_mustHit";
+        check_changeBPM = ChartEditorTheme.check(16, 160, "Change BPM at section start", 300);
+        check_changeBPM.name = "check_changeBPM";
+        check_altAnim = ChartEditorTheme.check(16, 194, "Alternative animation", 250);
+        check_altAnim.name = "check_altAnim";
+        tab.add(check_mustHitSection);
+        tab.add(check_changeBPM);
+        tab.add(check_altAnim);
 
-        check_changeBPM = new FlxUICheckBox(10, 85, null, null, 'Change BPM', 100);
-        check_changeBPM.name = 'check_changeBPM';
-
-        var textBPM:FlxText = new FlxText(5, 115, 0, "Section BPM:");
-        stepperSectionBPM = new FlxUINumericStepper(10, 130, 1, Conductor.bpm, 0, 999, 0);
-        stepperSectionBPM.name = 'section_bpm';
-
-        var textCopy:FlxText = new FlxText(105, 10, 0, "Copy from (idx):");
-        var stepperCopy:FlxUINumericStepper = new FlxUINumericStepper(110, 25, 1, 1, -999, 999, 0);
-
-        var copyButton:FlxButton = new FlxButton(110, 50, "Copy Section", function() {
-            copySection(Std.int(stepperCopy.value));
-        });
-
-        var swapSection:FlxButton = new FlxButton(110, 80, "Swap Side", function() {
-            for (i in 0..._song.notes[curSection].sectionNotes.length) {
-                var note = _song.notes[curSection].sectionNotes[i];
-                note[1] = (note[1] + 4) % 8;
-                _song.notes[curSection].sectionNotes[i] = note;
-            }
+        tab.add(ChartEditorTheme.heading(16, 246, panelW - 32, "Section actions"));
+        tab.add(ChartEditorTheme.caption(16, 284, panelW - 32, "COPY FROM N SECTIONS BACK"));
+        copyStepper = ChartEditorTheme.stepper(16, 305, 1, 1, 1, 999);
+        tab.add(copyStepper);
+        tab.add(ChartEditorTheme.button(28 + half, 302, half, 34, "Copy Section", function() copySection(Std.int(copyStepper.value)), "primary"));
+        tab.add(ChartEditorTheme.button(16, 355, panelW - 32, 34, "Swap Sides", function() {
+            recordUndoState();
+            for (note in _song.notes[curSection].sectionNotes) note[1] = (note[1] + 4) % 8;
             updateGrid();
-        });
-
-        var clearSectionButton:FlxButton = new FlxButton(10, 170, "Clear Section", clearSection);
-        clearSectionButton.color = 0xFFFF6666;
-        clearSectionButton.label.color = FlxColor.WHITE;
-
-        var clearSongButton:FlxButton = new FlxButton(110, 170, "Clear Song", clearSong);
-        clearSongButton.color = 0xFFFF0000;
-        clearSongButton.label.color = FlxColor.WHITE;
-
-        check_altAnim = new FlxUICheckBox(10, 210, null, null, "Alt Animation", 100);
-        check_altAnim.name = 'check_altAnim';
-
-        tab_group_section.add(textLength);
-        tab_group_section.add(stepperLength);
-        tab_group_section.add(textBPM);
-        tab_group_section.add(stepperSectionBPM);
-        tab_group_section.add(textCopy);
-        tab_group_section.add(stepperCopy);
-        tab_group_section.add(check_mustHitSection);
-        tab_group_section.add(check_altAnim);
-        tab_group_section.add(check_changeBPM);
-        tab_group_section.add(copyButton);
-        tab_group_section.add(swapSection);
-        tab_group_section.add(clearSectionButton);
-        tab_group_section.add(clearSongButton);
-
-        UI_box.addGroup(tab_group_section);
+        }));
+        tab.add(ChartEditorTheme.button(16, 420, half, 34, "Clear Section", clearSection, "danger"));
+        tab.add(ChartEditorTheme.button(28 + half, 420, half, 34, "Clear Song", clearSong, "danger"));
+        tab.add(ChartEditorTheme.caption(16, 465, panelW - 32, "Ctrl+Z restores cleared notes."));
+        UI_box.addGroup(tab);
     }
 
-	var stepperSusLength:FlxUINumericStepper;
+    var sustainInput:FlxUIInputText;
+    var sustainInfo:FlxText;
+    var brushSustain:Float = 0;
+    var holdEditSession:Bool = false;
+    var enterUsedByHold:Bool = false;
 	var inputNoteType:FlxUIInputText;
 
-	function addNoteUI():Void
-	{
-		var tab_group_note = new FlxUI(null, UI_box);
-		tab_group_note.name = 'Note';
+    function addNoteUI():Void {
+        var tab = new FlxUI(null, UI_box);
+        tab.name = "Note";
+        var half = Std.int((panelW - 44) / 2);
+        tab.add(ChartEditorTheme.heading(16, 14, panelW - 32, "Note properties"));
+        tab.add(ChartEditorTheme.caption(16, 54, panelW - 32, "SUSTAIN LENGTH (MS)"));
+        sustainInput = ChartEditorTheme.input(16, 76, half, "0");
+        sustainInput.name = "note_sustain_ms";
+        sustainInput.customFilterPattern = ~/[^0-9.,]/g;
+        sustainInput.focusGained = function() holdEditSession = false;
+        sustainInput.focusLost = function() {
+            holdEditSession = false;
+            syncHoldInput();
+        };
+        tab.add(sustainInput);
+        tab.add(ChartEditorTheme.button(28 + half, 73, half, 34, "Apply Hold", function() applyNoteProperties(true), "primary"));
+        var third = Std.int((panelW - 48) / 3);
+        tab.add(ChartEditorTheme.button(16, 111, third, 31, "- Step", function() changeNoteSustain(-1)));
+        tab.add(ChartEditorTheme.button(24 + third, 111, third, 31, "+ Step", function() changeNoteSustain(1)));
+        tab.add(ChartEditorTheme.button(32 + third * 2, 111, third, 31, "Clear Hold", function() setHoldValue(0)));
+        sustainInfo = ChartEditorTheme.caption(16, 151, panelW - 32, "Place a new note with this hold length");
+        tab.add(sustainInfo);
 
-		stepperSusLength = new FlxUINumericStepper(10, 10, Conductor.stepCrochet / 2, 0, 0, Conductor.stepCrochet * 16);
-		stepperSusLength.value = 0;
-		stepperSusLength.name = 'note_susLength';
+        tab.add(ChartEditorTheme.caption(16, 198, panelW - 32, "NOTE TYPE"));
+        inputNoteType = ChartEditorTheme.input(16, 220, panelW - 32);
+        inputNoteType.name = "note_type";
+        tab.add(inputNoteType);
+        tab.add(ChartEditorTheme.button(16, 260, panelW - 32, 34, "Apply Type to Selection", function() applyNoteProperties(false), "primary"));
+        tab.add(ChartEditorTheme.caption(16, 307, panelW - 32, "The entered type also applies to newly placed notes."));
+        tab.add(ChartEditorTheme.heading(16, 359, panelW - 32, "Editing notes"));
+        tab.add(ChartEditorTheme.text(16, 396, panelW - 32,
+            "Right click / Ctrl+click: select note
+Shift+drag: select group
+Q / E: shorten / extend hold
+Type milliseconds for a live hold edit
+Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
+        UI_box.addGroup(tab);
+    }
 
-		var noteTypeLabel = new FlxText(10, 40, 100, "Note Type:");
-		noteTypeLabel.setFormat(null, 8, 0xFFFFFF, "left");
+    function loadSong(daSong:String):Void
+    {
+        resetAudioWaveforms();
+        audioSong = daSong;
+        if (FlxG.sound.music != null) FlxG.sound.music.stop();
+        if (vocals != null) {
+            vocals.stop();
+            FlxG.sound.list.remove(vocals, true);
+            vocals.destroy();
+        }
+        FlxG.sound.playMusic(Paths.inst(daSong), muteInst ? 0 : 0.6);
+        vocals = new FlxSound();
+        var voiceAsset:Dynamic = Paths.voices(daSong);
+        try {
+            if (!Std.isOfType(voiceAsset, String) || openfl.Assets.exists(cast voiceAsset))
+                vocals.loadEmbedded(voiceAsset);
+        } catch (e:Dynamic) {
+            Logger.log("Chart editor: voices unavailable: " + e);
+        }
+        vocals.volume = muteVocals ? 0 : 1;
+        FlxG.sound.list.add(vocals);
+        FlxG.sound.music.pause();
+        vocals.pause();
+        clearGridChunks();
+        FlxG.sound.music.onComplete = function() {
+            if (loopSection && loopIndex < _song.notes.length) {
+                seek(timing.start(loopIndex), false);
+                togglePlayback(true);
+            } else {
+                seek(0);
+            }
+        };
+    }
 
-		inputNoteType = new FlxUIInputText(10, 60, 100, "", 8);
-		inputNoteType.name = 'note_type';
+    function togglePlayback(?force:Bool):Void {
+        var play:Bool = force == null ? !FlxG.sound.music.playing : force;
+        if (play) {
+            if (loopSection) loopIndex = curSection;
+            if (vocals.length > 0) vocals.time = FlxG.sound.music.time;
+            FlxG.sound.music.play();
+            if (_song.needsVoices && vocals.length > 0) vocals.play();
+        } else {
+            FlxG.sound.music.pause();
+            vocals.pause();
+        }
+    }
 
-		var applyLength:FlxButton = new FlxButton(100, 10, 'Apply');
+    function audioLimit():Float {
+        return Math.max(0, FlxG.sound.music.length - 1);
+    }
 
-		tab_group_note.add(stepperSusLength);
-		tab_group_note.add(noteTypeLabel);
-		tab_group_note.add(inputNoteType);
-		tab_group_note.add(applyLength);
+    function seek(time:Float, pause:Bool = true):Void {
+        if (pause) togglePlayback(false);
+        var pos = FlxMath.bound(time, 0, audioLimit());
+        FlxG.sound.music.time = pos;
+        if (vocals.length > 0) vocals.time = pos;
+        ensureSections(pos);
+        var section = timing.sectionAt(pos);
+        if (section != curSection) changeSection(section, false);
+        Conductor.songPosition = pos;
+        recalculateSteps();
+        positionViewport(pos);
+    }
 
-		UI_box.addGroup(tab_group_note);
-	}
+    function ensureSections(time:Float):Void {
+        if (time < timing.start(timing.count)) return;
+        // Batch additions: constructing the timeline once avoids quadratic work.
+        var end = timing.start(timing.count);
+        var duration = timing.stepMs(timing.count - 1) * 16;
+        var extended = false;
+        while (time >= end && _song.notes.length < 10000) {
+            addSection();
+            end += duration;
+            extended = true;
+        }
+        if (extended) rebuildTiming();
+    }
 
-	function loadSong(daSong:String):Void
-	{
-		if (FlxG.sound.music != null)
-		{
-			FlxG.sound.music.stop();
-			// vocals.stop();
-		}
-
-		FlxG.sound.playMusic(Paths.inst(daSong), 0.6);
-
-		// WONT WORK FOR TUTORIAL OR TEST SONG!!! REDO LATER
-		vocals = new FlxSound().loadEmbedded(Paths.voices(daSong));
-		FlxG.sound.list.add(vocals);
-
-		FlxG.sound.music.pause();
-		vocals.pause();
-
-		FlxG.sound.music.onComplete = function()
-		{
-			vocals.pause();
-			vocals.time = 0;
-			FlxG.sound.music.pause();
-			FlxG.sound.music.time = 0;
-			changeSection();
-		};
-	}
 
 	function generateUI():Void
 	{
@@ -828,7 +934,7 @@ class ChartingEditorState extends MusicBeatState
 		}
 
 		// general shit
-		var title:FlxText = new FlxText(UI_box.x + 20, UI_box.y + 20, 0);
+		var title:FlxText = ChartEditorTheme.text(UI_box.x + 20, UI_box.y + 20, 300, "", 13);
 		bullshitUI.add(title);
 		/* 
 			var loopCheck = new FlxUICheckBox(UI_box.x + 10, UI_box.y + 50, null, null, "Loops", 100, ['loop check']);
@@ -839,909 +945,686 @@ class ChartingEditorState extends MusicBeatState
 		 */
 	}
 
-	override function getEvent(id:String, sender:Dynamic, data:Dynamic, ?params:Array<Dynamic>)
-	{
-		if (id == FlxUICheckBox.CLICK_EVENT)
-		{
-			var check:FlxUICheckBox = cast sender;
-			var label = check.getLabel().text;
-			switch (label)
-			{
-				case 'Must hit section':
-				    recordUndoState();
-				    _song.notes[curSection].mustHitSection = check.checked;
-					updateHeads();
-				case 'Change BPM':
-					_song.notes[curSection].changeBPM = check.checked;
-					FlxG.log.add('changed bpm shit');
-				case "Alt Animation":
-					_song.notes[curSection].altAnim = check.checked;
-			}
-		}
-		else if (id == FlxUINumericStepper.CHANGE_EVENT && (sender is FlxUINumericStepper))
-		{
-			var nums:FlxUINumericStepper = cast sender;
-			var wname = nums.name;
-			FlxG.log.add(wname);
-			if (wname == 'section_length')
-			{
-				_song.notes[curSection].lengthInSteps = Std.int(nums.value);
-				updateGrid();
-			}
-			else if (wname == 'song_speed')
-			{
-				_song.speed = nums.value;
-			}
-			else if (wname == 'song_bpm')
-			{
-				tempBpm = Std.int(nums.value);
-				Conductor.mapBPMChanges(_song);
-				Conductor.changeBPM(Std.int(nums.value));
-			}
-			else if (wname == 'note_susLength')
-			{
-				curSelectedNote[2] = nums.value;
-				updateGrid();
-			}
-			else if (wname == 'note_type')
-			{
-				curSelectedNote[3] = nums.value;
-				updateGrid();
-			}
-			else if (wname == 'section_bpm')
-			{
-				_song.notes[curSection].bpm = Std.int(nums.value);
-				updateGrid();
-			}
-		}
-		else if (id == FlxUIInputText.CHANGE_EVENT && (sender is FlxUIInputText))
-		{
-			if (sender == stageInput) {
-				_song.stage = stageInput.text != "" ? stageInput.text : null;
-			} else if (sender == gfInput) {
-				_song.gfVersion = gfInput.text != "" ? gfInput.text : null;
-			}
-		}
-		// FlxG.log.add(id + " WEED " + sender + " WEED " + data + " WEED " + params);
-	}
-
-	var updatedSection:Bool = false;
-
-	/* this function got owned LOL
-		function lengthBpmBullshit():Float
-		{
-			if (_song.notes[curSection].changeBPM)
-				return _song.notes[curSection].lengthInSteps * (_song.notes[curSection].bpm / _song.bpm);
-			else
-				return _song.notes[curSection].lengthInSteps;
-	}*/
-	function sectionStartTime(?section:Int):Float
-	{
-		if (section == null)
-			section = curSection;
-
-		var daBPM:Float = _song.bpm;
-		var daPos:Float = 0;
-		for (i in 0...section)
-		{
-			if (_song.notes[i].changeBPM)
-			{
-				daBPM = _song.notes[i].bpm;
-			}
-			daPos += 4 * (1000 * 60 / daBPM);
-		}
-		return daPos;
-	}
-
-	override function update(elapsed:Float)
-	{
-		curStep = recalculateSteps();
-
-		Conductor.songPosition = FlxG.sound.music.time;
-		_song.song = typingShit.text;
-
-		strumLine.y = getYfromStrum((Conductor.songPosition - sectionStartTime()) % (Conductor.stepCrochet * _song.notes[curSection].lengthInSteps));
-		funnyCamObj.y = strumLine.y;
-
-		if (curBeat % 4 == 0 && curStep >= 16 * (curSection + 1))
-		{
-			if (_song.notes[curSection + 1] == null)
-			{
-				addSection();
-			}
-
-			changeSection(curSection + 1, false);
-		}
-
-		if (curStep < 16 * curSection && _song.notes[curSection - 1] != null) {
-			changeSection(curSection - 1, false);
-		}
-
-		FlxG.watch.addQuick('daBeat', curBeat);
-		FlxG.watch.addQuick('daStep', curStep);
-
-        var mouseOverlappingNote:Bool = false;
-        curRenderedNotes.forEachAlive(function(n:Note) {
-            if (FlxG.mouse.overlaps(n)) mouseOverlappingNote = true;
+    function addToolsUI():Void {
+        var tab = new FlxUI(null, UI_box);
+        tab.name = "Tools";
+        var half = Std.int((panelW - 44) / 2);
+        var third = Std.int((panelW - 48) / 3);
+        tab.add(ChartEditorTheme.heading(16, 14, panelW - 32, "Chart tools"));
+        tab.add(ChartEditorTheme.caption(16, 51, half, "RHYTHM SNAP"));
+        var labels:Array<String> = [];
+        for (value in snapValues) labels.push("1/" + value + (value == 12 || value == 24 || value == 48 ? " (triplet)" : ""));
+        snapDrop = ChartEditorTheme.dropdown(16, 71, half, labels, function(id:String) {
+            var index = Std.parseInt(id);
+            if (index != null && index >= 0 && index < snapValues.length) {
+                gridSnap = snapValues[index];
+                updateGrid();
+                showStatus("Snap: 1/" + gridSnap);
+            }
         });
+        snapDrop.selectedLabel = "1/16";
 
-        var isMouseOverAnyGrid:Bool = (FlxG.mouse.x >= 0 && FlxG.mouse.x <= gridBG.width) || (FlxG.mouse.x < 0 && FlxG.mouse.x >= -40);
+        tab.add(ChartEditorTheme.caption(28 + half, 51, half, "SECTION INDEX"));
+        jumpStepper = ChartEditorTheme.stepper(28 + half, 73, 1, curSection, 0, 9999);
+        tab.add(jumpStepper);
+        tab.add(ChartEditorTheme.button(panelW - 70, 70, 54, 30, "Go", function() jumpToSection(Std.int(jumpStepper.value))));
+        tab.add(ChartEditorTheme.caption(16, 125, panelW - 32, "EDIT SELECTION / CURRENT SECTION"));
+        tab.add(ChartEditorTheme.button(16, 146, third, 34, "Select All", selectAll));
+        tab.add(ChartEditorTheme.button(24 + third, 146, third, 34, "Quantize", quantize, "primary"));
+        tab.add(ChartEditorTheme.button(32 + 2 * third, 146, third, 34, "Mirror L/R", mirrorNotes));
+        tab.add(ChartEditorTheme.button(16, 190, third, 34, "Swap Sides", swapNotes));
+        tab.add(ChartEditorTheme.button(24 + third, 190, third, 34, "Deduplicate", deduplicate));
+        tab.add(ChartEditorTheme.button(32 + 2 * third, 190, third, 34, "Duplicate", duplicateSelection));
+        tab.add(ChartEditorTheme.caption(16, 245, panelW - 32, "TIME OFFSET (MS)"));
+        shiftStepper = ChartEditorTheme.stepper(16, 266, 5, 0, -60000, 60000);
+        tab.add(shiftStepper);
+        tab.add(ChartEditorTheme.button(28 + half, 263, half, 34, "Shift Time", function() shiftTime(shiftStepper.value)));
 
-        if (FlxG.keys.pressed.SHIFT && FlxG.mouse.justPressed && isMouseOverAnyGrid && !mouseOverlappingNote) {
-            isSelecting = true;
-            startMousePos.set(FlxG.mouse.x, FlxG.mouse.y);
-            selectionBox.visible = true;
+        tab.add(ChartEditorTheme.caption(16, 318, panelW - 32, "PREVIEW AND RECORDING"));
+        var loop = ChartEditorTheme.check(16, 341, "Loop current section", 260);
+        loop.checked = loopSection;
+        loop.callback = function() {
+            loopSection = loop.checked;
+            loopIndex = curSection;
+        };
+        tab.add(loop);
 
-            for (note in selectedNotesGroup) if (note != null) note.shader = null;
-            selectedNotesGroup = []; 
+        var record = ChartEditorTheme.check(16, 373, "Record notes with keys 1-8", 350);
+        record.checked = recordMode;
+        record.callback = function() {
+            recordMode = record.checked;
+            showStatus(recordMode ? "Record mode ON" : "Record mode OFF");
+        };
+        tab.add(record);
 
-            for (ev in selectedEventsGroup) if (ev != null) ev.shader = null;
-            selectedEventsGroup = [];
+        var mute = ChartEditorTheme.check(16, 405, "Mute vocals", 200);
+        mute.checked = muteVocals;
+        mute.callback = function() {
+            muteVocals = mute.checked;
+            vocals.volume = muteVocals ? 0 : 1;
+        };
+        tab.add(mute);
+        var autosave = ChartEditorTheme.check(16, 437, "Autosave edits", 200);
+        autosave.checked = autosaveEnabled;
+        autosave.callback = function() {
+            autosaveEnabled = autosave.checked;
+            if (autosaveEnabled) scheduleAutosave();
+            else autosaveDelay = -1;
+        };
+        tab.add(autosave);
+        toolsInfo = ChartEditorTheme.caption(16, 481, panelW - 32, "");
+        tab.add(toolsInfo);
+        tab.add(snapDrop);
+        UI_box.addGroup(tab);
+        UI_box.scrollFactor.set();
+    }
 
-            oldSelectionData = [];
+    function fixedSprite(sprite:FlxSprite):FlxSprite {
+        sprite.scrollFactor.set();
+        add(sprite);
+        return sprite;
+    }
+
+    function fixedText(x:Float, y:Float, w:Float, text:String, size:Int = 13, color:Int = ChartEditorTheme.TEXT, align:String = "left"):FlxText {
+        var label = ChartEditorTheme.text(x, y, w, text, size, color, align);
+        label.scrollFactor.set();
+        add(label);
+        return label;
+    }
+
+    function fixedButton(x:Float, y:Float, w:Int, h:Int, text:String, callback:Void->Void, kind:String = "normal"):FlxButton {
+        var button = ChartEditorTheme.button(x, y, w, h, text, callback, kind);
+        add(button);
+        return button;
+    }
+
+    /** Fixed workspace: toolbar, transport, lane names and live metrics. */
+    function addTransportUI():Void {
+        var chartLeft = chartScreenX - GRID_SIZE;
+        var chartWidth = GRID_SIZE * 9;
+        var bodyHeight = chartBottom - 84;
+
+        // Header, independently scrolling song position and global actions.
+        fixedSprite(ChartEditorTheme.box(0, 0, FlxG.width, 68, ChartEditorTheme.PANEL, 0));
+        fixedSprite(ChartEditorTheme.box(0, 67, FlxG.width, 1, ChartEditorTheme.BORDER, 0));
+        fixedText(18, 8, leftW, "CHART EDITOR", 24);
+        songLabel = fixedText(18, 39, leftW, _song.song, 14, ChartEditorTheme.ACCENT);
+        songLabel.wordWrap = false;
+        fixedText(chartLeft, 12, 118, "TIMELINE", 12, ChartEditorTheme.MUTED);
+        transportTime = fixedText(chartLeft + 124, 9, chartWidth - 124, "", 15, ChartEditorTheme.TEXT, "right");
+        timelineBG = fixedSprite(ChartEditorTheme.box(chartLeft, 39, chartWidth, 14, ChartEditorTheme.BG, ChartEditorTheme.BORDER));
+        // Fine marks at quarters make the overall progress easy to read.
+        for (i in 1...4)
+            timelineBG.pixels.fillRect(new openfl.geom.Rectangle(Std.int(chartWidth * i / 4), 2, 1, 10), ChartEditorTheme.BORDER);
+        timelineBG.dirty = true;
+        timelineFill = fixedSprite(ChartEditorTheme.box(chartLeft + 1, 40, chartWidth - 2, 12, ChartEditorTheme.ACCENT, 0));
+        timelineFill.origin.set(0, 0);
+        timelineFill.scale.x = 0;
+        timelineCursor = fixedSprite(ChartEditorTheme.box(chartLeft + 1, 36, 3, 20, ChartEditorTheme.TEXT, 0));
+
+        var globalW = Std.int((panelW - 16) / 3);
+        fixedButton(panelX, 19, globalW, 33, "Undo", undo);
+        fixedButton(panelX + globalW + 8, 19, globalW, 33, "Redo", redo);
+        fixedButton(panelX + (globalW + 8) * 2, 19, globalW, 33, "Save Chart", function() saveLevel(), "primary");
+
+        // Left transport and status card.
+        fixedSprite(ChartEditorTheme.box(18, 84, leftW, bodyHeight, ChartEditorTheme.PANEL));
+        var px = 32;
+        var inner = leftW - 28;
+        var half = Std.int((inner - 8) / 2);
+        fixedText(px, 100, inner, "TRANSPORT", 13, ChartEditorTheme.MUTED);
+        playbackBtn = fixedButton(px, 126, inner, 38, "Play", function() togglePlayback(), "primary");
+        fixedButton(px, 174, half, 32, "< Section", function() changeSection(curSection - 1));
+        fixedButton(px + half + 8, 174, half, 32, "Section >", function() jumpToSection(curSection + 1));
+        fixedButton(px, 216, inner, 34, "Test Chart", playtest);
+        fixedSprite(ChartEditorTheme.box(px, 270, inner, 1, ChartEditorTheme.BORDER, 0));
+
+        fixedText(px, 286, inner, "CURRENT TEMPO", 12, ChartEditorTheme.MUTED);
+        bpmTxt = fixedText(px, 304, inner, "", 30, ChartEditorTheme.ACCENT);
+        sectionLabel = fixedText(px, 345, inner, "", 14, ChartEditorTheme.TEXT);
+        fixedSprite(ChartEditorTheme.box(px, 382, inner, 1, ChartEditorTheme.BORDER, 0));
+
+        fixedText(px, 399, inner, "CHART STATS", 12, ChartEditorTheme.MUTED);
+        chartMetrics = fixedText(px, 424, inner, "", 15);
+        fixedSprite(ChartEditorTheme.box(px, 499, inner, 1, ChartEditorTheme.BORDER, 0));
+
+        fixedText(px, 512, inner, "GRID ZOOM", 12, ChartEditorTheme.MUTED);
+        fixedButton(px, 535, 36, 32, "-", function() setZoom(zoomIndex - 1));
+        zoomButton = fixedButton(px + 42, 535, inner - 84, 32, "100%", function() setZoom(3));
+        fixedButton(px + inner - 36, 535, 36, 32, "+", function() setZoom(zoomIndex + 1));
+        fixedText(px, 573, inner, "CTRL+WHEEL  Zoom\nSPACE  Play / Pause\nA/D    Section\nENTER  PlayState", 12, ChartEditorTheme.MUTED);
+
+        // Lane headers stay fixed above the vertical chart.
+        fixedSprite(ChartEditorTheme.box(chartLeft, 84, GRID_SIZE, 54, 0xFF2A251F, ChartEditorTheme.BORDER));
+        fixedText(chartLeft, 91, GRID_SIZE, "EVT", 12, ChartEditorTheme.EVENT, "center");
+        // The palette follows the character role, not the physical side of the grid.
+        leftLanePanel = fixedSprite(new FlxSprite(chartScreenX, 84).makeGraphic(GRID_SIZE * 4, 54, 0xFFFFFFFF));
+        rightLanePanel = fixedSprite(new FlxSprite(chartScreenX + GRID_SIZE * 4, 84).makeGraphic(GRID_SIZE * 4, 54, 0xFFFFFFFF));
+        leftLaneBar = fixedSprite(new FlxSprite(chartScreenX, 84).makeGraphic(GRID_SIZE * 4, 3, 0xFFFFFFFF));
+        rightLaneBar = fixedSprite(new FlxSprite(chartScreenX + GRID_SIZE * 4, 84).makeGraphic(GRID_SIZE * 4, 3, 0xFFFFFFFF));
+        leftLaneTitle = fixedText(chartScreenX + 40, 88, GRID_SIZE * 4 - 44, "", 15, ChartEditorTheme.ACCENT);
+        rightLaneTitle = fixedText(chartScreenX + GRID_SIZE * 4 + 40, 88, GRID_SIZE * 4 - 44, "", 15, ChartEditorTheme.PURPLE);
+        leftLaneCharacter = fixedText(chartScreenX + 40, 105, GRID_SIZE * 4 - 44, "", 11);
+        rightLaneCharacter = fixedText(chartScreenX + GRID_SIZE * 4 + 40, 105, GRID_SIZE * 4 - 44, "", 11);
+        for (label in [leftLaneTitle, rightLaneTitle, leftLaneCharacter, rightLaneCharacter]) label.wordWrap = false;
+        for (lane in 0...8) {
+            fixedText(chartScreenX + lane * GRID_SIZE, 120, GRID_SIZE, Std.string(lane + 1), 13,
+                ChartEditorTheme.laneColor(lane), "center");
         }
 
-        if (FlxG.mouse.justPressed && !FlxG.keys.pressed.SHIFT && !isSelecting) 
-        {
-            if (!mouseOverlappingNote) {
-                for (note in selectedNotesGroup) if (note != null) note.shader = null;
-                selectedNotesGroup = [];
+        // Footer displays action feedback and playhead details without covering the grid.
+        fixedSprite(ChartEditorTheme.box(0, chartBottom, FlxG.width, FlxG.height - chartBottom, ChartEditorTheme.PANEL, 0));
+        fixedSprite(ChartEditorTheme.box(0, chartBottom, FlxG.width, 1, ChartEditorTheme.BORDER, 0));
+        statusTxt = fixedText(18, chartBottom + 11, chartLeft - 30, "", 12, ChartEditorTheme.ACCENT);
+        statusTxt.wordWrap = false;
+        chartPosition = fixedText(chartLeft, chartBottom + 11, FlxG.width - chartLeft - 18, "", 12, ChartEditorTheme.MUTED, "right");
+    }
 
-				for (ev in selectedEventsGroup) if (ev != null) ev.shader = null;
-				selectedEventsGroup = [];
+    function formatTime(ms:Float):String {
+        var total = Std.int(Math.max(0, ms) / 10); // centiseconds
+        return StringTools.lpad(Std.string(Std.int(total / 6000)), "0", 2) + ":"
+            + StringTools.lpad(Std.string(Std.int(total / 100) % 60), "0", 2) + "."
+            + StringTools.lpad(Std.string(total % 100), "0", 2);
+    }
 
-                oldSelectionData = [];
-                updateGrid(); 
+    function updateInterface():Void {
+        if (songLabel == null) return;
+        var playing = FlxG.sound.music.playing;
+        var current = FlxG.sound.music.time;
+        var length = FlxG.sound.music.length;
+        var progress = length > 0 ? FlxMath.bound(current / length, 0, 1) : 0;
+        songLabel.text = _song.song;
+        transportTime.text = formatTime(current) + " / " + formatTime(length);
+        playbackBtn.label.text = playing ? "Pause" : "Play";
+        timelineFill.scale.x = progress;
+        timelineCursor.x = timelineBG.x + 1 + (timelineBG.width - 3) * progress;
+        bpmTxt.text = FlxMath.roundDecimal(Conductor.bpm, 1) + " BPM";
+        var mustHit = _song.notes[curSection].mustHitSection;
+        sectionLabel.text = "Section " + curSection + " / " + (_song.notes.length - 1) + "\nTURN: " + (mustHit ? "PLAYER" : "OPPONENT");
+        sectionLabel.color = roleColor(mustHit);
+        chartMetrics.text = "Notes   " + totalNotes + "\nEvents  " + _song.events.length
+            + "\nSelect  " + selectionNotes.length + "N / " + selectionEvents.length + "E";
+        leftLaneTitle.text = mustHit ? "PLAYER" : "OPPONENT";
+        rightLaneTitle.text = mustHit ? "OPPONENT" : "PLAYER";
+        leftLaneTitle.color = roleColor(mustHit);
+        rightLaneTitle.color = roleColor(!mustHit);
+        leftLanePanel.color = rolePanel(mustHit);
+        rightLanePanel.color = rolePanel(!mustHit);
+        leftLaneBar.color = roleColor(mustHit);
+        rightLaneBar.color = roleColor(!mustHit);
+        leftLaneCharacter.text = shortCharacter(mustHit ? _song.player1 : _song.player2);
+        rightLaneCharacter.text = shortCharacter(mustHit ? _song.player2 : _song.player1);
+        statusTxt.text = statusTime > 0 ? statusMessage : (recordMode ? "RECORD MODE" : "READY");
+        statusTxt.color = recordMode ? ChartEditorTheme.DANGER : ChartEditorTheme.ACCENT;
+        chartPosition.text = "STEP " + curStep + "   BEAT " + curBeat + "   SNAP 1/" + gridSnap
+            + (loopSection ? "   LOOP" : "") + (recordMode ? "   REC" : "")
+            + (autosaveEnabled ? (autosaveDelay >= 0 ? "   AUTOSAVE..." : "   AUTOSAVE ON") : "   AUTOSAVE OFF");
+        if (toolsInfo != null) toolsInfo.text = "Undo " + undoStack.length + " / Redo " + redoStack.length;
+        // A visible underline and brighter tab tint identify the active panel.
+        if (activeTabLine != null) {
+            var names = ["Song", "Section", "Note", "Events", "Tools"];
+            for (name in names) {
+                var tab = UI_box.getTab(name);
+                if (Std.isOfType(tab, flixel.addons.ui.FlxUIButton)) {
+                    var b:flixel.addons.ui.FlxUIButton = cast tab;
+                    var selected = name == UI_box.selected_tab_id;
+                    b.color = selected ? 0xFF3B676D : ChartEditorTheme.SURFACE;
+                    if (selected) {
+                        activeTabLine.x = b.x;
+                        activeTabLine.y = b.y + b.height - 2;
+                        activeTabLine.scale.x = b.width;
+                    }
+                }
             }
+        }
+    }
+
+    function syncSongUI():Void {
+        syncingUI = true;
+        if (typingShit != null) typingShit.text = _song.song;
+        if (stageInput != null) stageInput.text = _song.stage == null ? "" : _song.stage;
+        if (gfInput != null) gfInput.text = _song.gfVersion == null ? "" : _song.gfVersion;
+        if (songBpmStepper != null) songBpmStepper.value = _song.bpm;
+        if (songSpeedStepper != null) songSpeedStepper.value = _song.speed;
+        if (voicesCheck != null) voicesCheck.checked = _song.needsVoices;
+        if (playerDrop != null) playerDrop.selectedLabel = _song.player1;
+        if (opponentDrop != null) opponentDrop.selectedLabel = _song.player2;
+        syncingUI = false;
+    }
+
+    override function getEvent(id:String, sender:Dynamic, data:Dynamic, ?params:Array<Dynamic>) {
+        if (syncingUI || _song == null || timing == null || _song.notes[curSection] == null) return;
+        var sec = _song.notes[curSection];
+        if (id == FlxUICheckBox.CLICK_EVENT && (sender is FlxUICheckBox)) {
+            var check:FlxUICheckBox = cast sender;
+            switch (check.name) {
+                case "check_mustHit":
+                    if (sec.mustHitSection != check.checked) {
+                        recordUndoState();
+                        sec.mustHitSection = check.checked;
+                        invalidateSectionTiles(curSection);
+                        updateHeads();
+                        showStatus("Section " + curSection + ": " + (sec.mustHitSection ? "PLAYER left / OPPONENT right" : "OPPONENT left / PLAYER right"));
+                    }
+                case "check_changeBPM":
+                    if (sec.changeBPM != check.checked) {
+                        recordUndoState();
+                        sec.changeBPM = check.checked;
+                        refreshTimingEdit();
+                    }
+                case "check_altAnim":
+                    if (sec.altAnim != check.checked) {
+                        recordUndoState();
+                        sec.altAnim = check.checked;
+                    }
+                default:
+            }
+        } else if (id == FlxUINumericStepper.CHANGE_EVENT && (sender is FlxUINumericStepper)) {
+            var nums:FlxUINumericStepper = cast sender;
+            switch (nums.name) {
+                case "section_length":
+                    var value = Std.int(Math.max(4, nums.value));
+                    if (sec.lengthInSteps != value) {
+                        recordUndoState();
+                        sec.lengthInSteps = value;
+                        refreshTimingEdit();
+                    }
+                case "section_bpm":
+                    if (nums.value > 0 && sec.bpm != nums.value) {
+                        recordUndoState();
+                        sec.bpm = nums.value;
+                        refreshTimingEdit();
+                    }
+                case "song_speed":
+                    if (_song.speed != nums.value) {
+                        recordUndoState();
+                        _song.speed = nums.value;
+                    }
+                case "song_bpm":
+                    if (nums.value > 0 && _song.bpm != nums.value) {
+                        recordUndoState();
+                        _song.bpm = nums.value;
+                        tempBpm = _song.bpm;
+                        refreshTimingEdit();
+                    }
+                default:
+            }
+        } else if (id == FlxUIInputText.ENTER_EVENT && sender == sustainInput) {
+            enterUsedByHold = true;
+            applyNoteProperties(true);
+        } else if (id == FlxUIInputText.CHANGE_EVENT && (sender is FlxUIInputText)) {
+            if (sender == sustainInput) {
+                var value = readHoldInput();
+                if (Math.isFinite(value)) setHoldValue(value, true);
+            } else if (sender == typingShit && _song.song != typingShit.text) {
+                recordUndoState();
+                _song.song = typingShit.text;
+            } else if (sender == stageInput) {
+                var stage:String = stageInput.text == "" ? null : stageInput.text;
+                if (_song.stage != stage) {
+                    recordUndoState();
+                    _song.stage = stage;
+                }
+            } else if (sender == gfInput) {
+                var gf:String = gfInput.text == "" ? null : gfInput.text;
+                if (_song.gfVersion != gf) {
+                    recordUndoState();
+                    _song.gfVersion = gf;
+                }
+            }
+        }
+    }
+
+    function refreshTimingEdit():Void {
+        rebuildTiming();
+        // Keep absolute note times; move notes to the section that now contains them.
+        var notes:Array<Array<Dynamic>> = [];
+        var owners:Array<Bool> = [];
+        for (section in _song.notes) {
+            for (note in section.sectionNotes) {
+                notes.push(cast note);
+                owners.push(section.mustHitSection);
+            }
+        }
+        var latest:Float = 0;
+        for (note in notes) latest = Math.max(latest, note[0]);
+        for (event in _song.events) latest = Math.max(latest, event.strumtime);
+        ensureSections(Math.min(latest, audioLimit()));
+        for (section in _song.notes) section.sectionNotes = [];
+        for (i in 0...notes.length) {
+            var note = notes[i];
+            var dest = timing.sectionAt(note[0]);
+            // Preserve which character plays the note, even if section ownership changes.
+            if (owners[i] != _song.notes[dest].mustHitSection && note[1] >= 0 && note[1] < 8)
+                note[1] = (Std.int(note[1]) + 4) % 8;
+            _song.notes[dest].sectionNotes.push(note);
+        }
+        seek(FlxG.sound.music.time);
+        updateGrid();
+        updateSectionUI();
+    }
+
+    function sectionStartTime(?section:Int):Float {
+        return timing.start(section == null ? curSection : section);
+    }
+
+    function keyboardFocus():Bool {
+        var fields:Array<FlxInputText> = [typingShit, stageInput, gfInput, inputNoteType, sustainInput, eventVar1, eventVar2];
+        for (field in fields) if (field != null && field.visible && field.hasFocus) return true;
+        var steppers = [stepperLength, stepperSectionBPM, songBpmStepper, songSpeedStepper, copyStepper, jumpStepper, shiftStepper];
+        for (stepper in steppers) {
+            if (stepper == null) continue;
+            // Compatible with flixel-ui versions using the embedded text_field.
+            var field:Dynamic = Reflect.field(stepper, "text_field");
+            if (field == null) field = Reflect.field(stepper, "textField");
+            if (field != null && Reflect.field(field, "visible") != false && Reflect.field(field, "hasFocus") == true) return true;
+        }
+        return false;
+    }
+
+    function mouseOnPanel():Bool {
+        var screen = FlxG.mouse.getScreenPosition();
+        var over = screen.x < chartScreenX - GRID_SIZE || screen.x >= chartScreenX + 8 * GRID_SIZE
+            || screen.y < chartTop || screen.y >= chartBottom;
+        screen.put();
+        return over;
+    }
+
+    function updatePlayhead():Void {
+        var time:Float = FlxG.sound.music.time;
+        if (FlxG.sound.music.playing && loopSection && loopIndex < timing.count && time >= timing.end(loopIndex)) {
+            seek(timing.start(loopIndex), false);
+            time = FlxG.sound.music.time;
+        }
+        ensureSections(time);
+        var section = timing.sectionAt(time);
+        if (section != curSection && !isSelecting) changeSection(section, false);
+        Conductor.songPosition = time;
+        recalculateSteps();
+        positionViewport(time);
+        if (FlxG.sound.music.playing && _song.needsVoices && vocals.length > 0 && time < vocals.length && Math.abs(vocals.time - time) > 85) {
+            vocals.time = time;
+            if (!vocals.playing && time < vocals.length) vocals.play();
+        }
+    }
+
+    override function update(elapsed:Float) {
+        updateWaveformProgress();
+        updatePlayhead();
+        var panel = mouseOnPanel();
+        var focus = keyboardFocus();
+        var ctrl = FlxG.keys.pressed.CONTROL;
+        var shift = FlxG.keys.pressed.SHIFT;
+        var mouse = FlxG.mouse.getScreenPosition();
+        var mouseX:Float = mouse.x - chartScreenX;
+        var mouseY:Float = mouse.y + FlxG.camera.scroll.y;
+        mouse.put();
+        var gridMouse = !panel && mouseX >= -GRID_SIZE && mouseX < GRID_SIZE * 8
+            && mouseY >= 0 && mouseY < worldY(Math.min(audioLimit() + 1, timing.start(timing.count)));
+
+        dummyArrow.visible = gridMouse && !isSelecting;
+        if (gridMouse) {
+            dummyArrow.scale.set(1, noteSize() / GRID_SIZE);
+            dummyArrow.updateHitbox();
+            hoverLane = Math.floor(mouseX / GRID_SIZE);
+            dummyArrow.x = hoverLane * GRID_SIZE;
+            var raw = timing.timeAt(mouseY / pixelsPerStep());
+            hoverTime = FlxG.keys.pressed.ALT ? raw : timing.snap(raw, gridSnap, false);
+            dummyArrow.y = worldY(hoverTime);
+            dummyArrow.alpha = 0.20;
+        }
+
+        if (gridMouse && shift && FlxG.mouse.justPressed) {
+            togglePlayback(false);
+            isSelecting = true;
+            clearSelection();
+            startMousePos.set(mouseX, mouseY);
+            selectionBox.visible = true;
         }
 
         if (isSelecting) {
-            var minX = Math.min(FlxG.mouse.x, startMousePos.x);
-            var minY = Math.min(FlxG.mouse.y, startMousePos.y);
-            var maxX = Math.max(FlxG.mouse.x, startMousePos.x);
-            var maxY = Math.max(FlxG.mouse.y, startMousePos.y);
-
-            selectionBox.x = minX;
-            selectionBox.y = minY;
-            selectionBox.scale.set(Math.max(1, maxX - minX), Math.max(1, maxY - minY));
+            mouseX = FlxMath.bound(mouseX, -GRID_SIZE, GRID_SIZE * 8);
+            mouseY = FlxMath.bound(mouseY, Math.max(0, chartTop + FlxG.camera.scroll.y),
+                Math.max(0, Math.min(worldY(timing.start(timing.count)), chartBottom + FlxG.camera.scroll.y)));
+            var x = Math.min(mouseX, startMousePos.x);
+            var y = Math.min(mouseY, startMousePos.y);
+            var w = Math.max(1, Math.abs(mouseX - startMousePos.x));
+            var h = Math.max(1, Math.abs(mouseY - startMousePos.y));
+            selectionBox.scale.set(w, h);
             selectionBox.updateHitbox();
-
+            selectionBox.setPosition(x, y);
             if (FlxG.mouse.justReleased) {
                 isSelecting = false;
                 selectionBox.visible = false;
-
-                curRenderedNotes.forEachAlive(function(note:Note) {
-                    if (selectionBox.getHitbox().overlaps(note.getHitbox())) {
-                        if (!selectedNotesGroup.contains(note)) {
-                            selectedNotesGroup.push(note);
-                            note.shader = selectShader;
-                        }
-                    }
-                });
-
-                curRenderedEvents.forEachAlive(function(event:Event) {
-                    if (selectionBox.getHitbox().overlaps(event.getHitbox())) {
-                        if (!selectedEventsGroup.contains(event)) {
-                            selectedEventsGroup.push(event);
-                            event.shader = selectShader;
-                        }
-                    }
-                });
-            }
-        }
-
-        var movedSomething:Bool = false;
-
-        if ((selectedNotesGroup.length > 0 || selectedEventsGroup.length > 0) && !typingShit.hasFocus && !isSelecting) {
-            var moveTime:Bool = FlxG.keys.justPressed.UP || FlxG.keys.justPressed.DOWN;
-            var moveData:Bool = FlxG.keys.justPressed.LEFT || FlxG.keys.justPressed.RIGHT;
-
-            if (moveTime || moveData)  {
-                recordUndoState();
-                movedSomething = true;
-                var multiplier:Int = (FlxG.keys.justPressed.UP) ? -1 : 1;
-                var shouldChangeSection:Int = 0;
-
-                var newNoteSelectionData:Array<{time:Float, data:Int}> = [];
-                var nextEventSelectionTimes:Array<Float> = [];
-
-                if (selectedNotesGroup.length > 0) {
-                    for (noteObject in selectedNotesGroup) {
-                        var actualCol:Int = Math.floor(noteObject.x / GRID_SIZE);
-                        var foundInSong:Bool = false;
-                        for (sec in 0..._song.notes.length) {
-                            for (songNote in _song.notes[sec].sectionNotes) {
-                                if (Math.abs(songNote[0] - noteObject.strumTime) < 2 && Std.int(songNote[1]) == actualCol) {
-                                    if (moveTime) {
-                                        songNote[0] += Conductor.stepCrochet * multiplier;
-                                        var start:Float = sectionStartTime(sec);
-                                        var end:Float = start + (_song.notes[sec].lengthInSteps * Conductor.stepCrochet);
-                                        if (songNote[0] < start && sec > 0) {
-                                            _song.notes[sec - 1].sectionNotes.push(songNote);
-                                            _song.notes[sec].sectionNotes.remove(songNote);
-                                            if (sec == curSection) shouldChangeSection = -1;
-                                        } else if (songNote[0] >= end && sec < _song.notes.length - 1) {
-                                            _song.notes[sec + 1].sectionNotes.push(songNote);
-                                            _song.notes[sec].sectionNotes.remove(songNote);
-                                            if (sec == curSection) shouldChangeSection = 1;
-                                        }
-                                    }
-                                    if (moveData) {
-                                        var addCol:Int = (FlxG.keys.justPressed.RIGHT) ? 1 : -1;
-                                        songNote[1] = (Std.int(songNote[1]) + addCol) % 8;
-                                        if (songNote[1] < 0) songNote[1] = 7;
-                                    }
-                                    newNoteSelectionData.push({time: songNote[0], data: Std.int(songNote[1])});
-                                    foundInSong = true; break;
-                                }
-                            }
-                            if (foundInSong) break;
-                        }
-                    }
+                for (note in curRenderedNotes.members) {
+                    if (note != null && note.x < x + w && note.x + note.width > x && note.y < y + h && note.y + note.height > y)
+                        selectionNotes.push(noteSources.get(note));
                 }
-
-                if (selectedEventsGroup.length > 0 && moveTime) {
-                    for (ev in selectedEventsGroup) {
-                        ev.thisEvent.strumtime += Conductor.stepCrochet * multiplier;
-                        if (ev.thisEvent.strumtime < 0) ev.thisEvent.strumtime = 0;
-
-                        nextEventSelectionTimes.push(ev.thisEvent.strumtime);
-
-                        var start:Float = sectionStartTime(curSection);
-                        var end:Float = start + (_song.notes[curSection].lengthInSteps * Conductor.stepCrochet);
-                        if (ev.thisEvent.strumtime < start && curSection > 0) shouldChangeSection = -1;
-                        else if (ev.thisEvent.strumtime >= end && curSection < _song.notes.length - 1) shouldChangeSection = 1;
-                    }
+                for (ev in curRenderedEvents.members) {
+                    if (ev != null && ev.x < x + w && ev.x + ev.width > x && ev.y < y + h && ev.y + ev.height > y)
+                        selectionEvents.push(ev.thisEvent);
                 }
-
-                oldSelectionData = newNoteSelectionData;
-                if (shouldChangeSection != 0) {
-                    curSection += shouldChangeSection;
-                    if (shouldChangeSection == -1) {
-                        var sectionLen:Float = _song.notes[curSection].lengthInSteps * Conductor.stepCrochet;
-                        Conductor.songPosition = sectionStartTime(curSection) + sectionLen - Conductor.stepCrochet;
-                    } else {
-                        Conductor.songPosition = sectionStartTime(curSection);
-                    }
-                    FlxG.sound.music.time = Conductor.songPosition;
-                }
-
-                updateGrid(); 
-
-                selectedNotesGroup = [];
-                selectedEventsGroup = [];
-
-                var reselectNote = function(n:Note) {
-                    var visualCol:Int = Math.floor(n.x / GRID_SIZE);
-                    for (sel in newNoteSelectionData) {
-                        if (Math.abs(sel.time - n.strumTime) < 2 && sel.data == visualCol) {
-                            n.shader = selectShader;
-                            if (!selectedNotesGroup.contains(n)) selectedNotesGroup.push(n);
-                        }
-                    }
-                };
-
-                var reselectEvent = function(e:Event) {
-                    for (t in nextEventSelectionTimes) {
-                        if (Math.abs(e.thisEvent.strumtime - t) < 2) {
-                            e.shader = selectShader;
-                            if (!selectedEventsGroup.contains(e)) selectedEventsGroup.push(e);
-                        }
-                    }
-                };
-
-                curRenderedNotes.forEachAlive(reselectNote);
-                curRenderedEvents.forEachAlive(reselectEvent);
-
-                if (ignoreRenderShit != null) {
-                    ignoreRenderShit.forEachAlive(function(basic:flixel.FlxBasic) {
-                        if (Std.isOfType(basic, Note)) reselectNote(cast(basic, Note));
-                        if (Std.isOfType(basic, Event)) reselectEvent(cast(basic, Event));
-                    });
-                }
-            }
-        }
-
-        if (FlxG.keys.justPressed.BACKSPACE && !typingShit.hasFocus) {
-            var deletedAnything:Bool = false;
-
-            if (selectedNotesGroup.length > 0 || selectedEventsGroup.length > 0) {
-                recordUndoState();
-            }
-
-            if (selectedNotesGroup.length > 0) {
-                for (note in selectedNotesGroup) {
-                    for (songNote in _song.notes[curSection].sectionNotes) {
-                        var actualCol:Int = Math.floor(note.x / GRID_SIZE);
-                        if (Math.abs(songNote[0] - note.strumTime) < 2 && songNote[1] == actualCol) {
-                            _song.notes[curSection].sectionNotes.remove(songNote);
-                            break;
-                        }
-                    }
-                }
-                selectedNotesGroup = [];
-                deletedAnything = true;
-            }
-
-            if (selectedEventsGroup.length > 0) {
-                var timesToRemove:Array<Float> = [];
-                for (ev in selectedEventsGroup) timesToRemove.push(ev.thisEvent.strumtime);
-
-                _song.events = _song.events.filter(function(e) {
-                    for (time in timesToRemove) {
-                        if (Math.abs(e.strumtime - time) < 2) return false;
-                    }
-                    return true;
-                });
-
-                selectedEventsGroup = [];
-                deletedAnything = true;
-            }
-
-            if (deletedAnything) {
-                oldSelectionData = [];
+                if (selectionNotes.length > 0) curSelectedNote = selectionNotes[0];
                 updateGrid();
+                updateNoteUI();
             }
-        }
-
-        if (FlxG.keys.pressed.CONTROL && FlxG.keys.justPressed.C && selectedNotesGroup.length > 0) {
-            copyBuffer = [];
-            for (note in selectedNotesGroup) {
-                for (songNote in _song.notes[curSection].sectionNotes) {
-                    var actualCol:Int = Math.floor(note.x / GRID_SIZE);
-                    if (Math.abs(songNote[0] - note.strumTime) < 2 && songNote[1] == actualCol) {
-                        var noteType:String = (songNote.length > 3) ? songNote[3] : "";
-                        copyBuffer.push([songNote[0], songNote[1], songNote[2], noteType]);
-                        break;
+        } else if (gridMouse && !shift && (FlxG.mouse.justPressed || FlxG.mouse.justPressedRight)) {
+            var right = FlxG.mouse.justPressedRight;
+            if (mouseX >= 0) {
+                var hit:FlxSprite = null;
+                for (note in curRenderedNotes.members) {
+                    if (note != null && containsPoint(note, mouseX, mouseY)) {
+                        if (hit == null || Math.abs(note.y - mouseY) < Math.abs(hit.y - mouseY)) hit = note;
                     }
                 }
-            }
-        }
-
-        if (FlxG.keys.pressed.CONTROL && FlxG.keys.justPressed.V && copyBuffer.length > 0) {
-            var minTime:Float = copyBuffer[0][0];
-            for (n in copyBuffer) if (n[0] < minTime) minTime = n[0];
-
-            for (n in copyBuffer) {
-                var newTime:Float = curStep * Conductor.stepCrochet + (n[0] - minTime);
-                var newData:Int = n[1];
-                var newSus:Float = n[2];
-                var newType:String = ""; 
-                if (n.length > 3 && n[3] != null) {
-                    newType = n[3];
-                }
-                _song.notes[curSection].sectionNotes.push([newTime, newData, newSus, newType]);
-            }
-            updateGrid();
-        }
-
-        if (FlxG.keys.pressed.CONTROL && FlxG.keys.justPressed.Z && !typingShit.hasFocus) {
-            undo();
-        }
-        if (FlxG.keys.pressed.CONTROL && FlxG.keys.justPressed.Y && !typingShit.hasFocus) {
-            redo();
-        }
-
-		if (FlxG.keys.justPressed.SPACE && !typingShit.hasFocus)
-		{
-			if (FlxG.sound.music.playing)
-			{
-				FlxG.sound.music.pause();
-				vocals.pause();
-			}
-			else
-			{
-				vocals.play();
-				FlxG.sound.music.play();
-			}
-		}
-
-		if (!typingShit.hasFocus && !FlxG.mouse.overlaps(UI_box))
-		{
-			if (!FlxG.keys.pressed.SHIFT)
-			{
-				if (FlxG.keys.pressed.W || FlxG.keys.pressed.S)
-				{
-					FlxG.sound.music.pause();
-					vocals.pause();
-	
-					var daTime:Float = 700 * FlxG.elapsed;
-	
-					if (FlxG.keys.pressed.W)
-					{
-						FlxG.sound.music.time -= daTime;
-					}
-					else
-						FlxG.sound.music.time += daTime;
-	
-					vocals.time = FlxG.sound.music.time;
-				}
-			}
-			else
-			{
-				if (FlxG.keys.justPressed.W || FlxG.keys.justPressed.S)
-				{
-					FlxG.sound.music.pause();
-					vocals.pause();
-	
-					var daTime:Float = Conductor.stepCrochet * 2;
-	
-					if (FlxG.keys.justPressed.W)
-					{
-						FlxG.sound.music.time -= daTime;
-					}
-					else
-						FlxG.sound.music.time += daTime;
-	
-					vocals.time = FlxG.sound.music.time;
-					
-				}
-			}
-		}
-
-		if (!isSelecting && FlxG.mouse.x <= gridBG.width && FlxG.mouse.x >= 0)
-		{
-			if (FlxG.mouse.justPressed)
-				{
-					if (FlxG.mouse.overlaps(curRenderedNotes))
-					{
-						curRenderedNotes.forEach(function(note:Note)
-						{
-							if (FlxG.mouse.overlaps(note))
-							{
-								if (FlxG.keys.pressed.CONTROL)
-								{
-									selectNote(note);
-								}
-								else
-								{
-									deleteNote(note);
-								}
-							}
-						});
-					}
-					else
-					{
-						if (FlxG.mouse.x > gridBG.x
-							&& FlxG.mouse.x < gridBG.x + gridBG.width
-							&& FlxG.mouse.y > gridBG.y
-							&& FlxG.mouse.y < gridBG.y + (GRID_SIZE * _song.notes[curSection].lengthInSteps))
-						{
-							FlxG.log.add('added note');
-							addNote();
-						}
-					}
-				}
-
-                if (FlxG.mouse.x > gridBG.x && FlxG.mouse.x < gridBG.x + gridBG.width) {
-                    dummyArrow.x = Math.floor(FlxG.mouse.x / GRID_SIZE) * GRID_SIZE;
-                    if (FlxG.keys.pressed.ALT) 
-                        dummyArrow.y = FlxG.mouse.y;
-                    else
-                        dummyArrow.y = Math.floor(FlxG.mouse.y / GRID_SIZE) * GRID_SIZE;
-				}
-
-				if (FlxG.keys.justPressed.ENTER)
-				{
-					lastSection = curSection;
-					PlayState.SONG = _song;
-					FlxG.sound.music.stop();
-					vocals.stop();
-					FlxG.switchState(new PlayState());
-				}
-
-				if (FlxG.keys.justPressed.E)
-				{
-					changeNoteSustain(Conductor.stepCrochet);
-				}
-				if (FlxG.keys.justPressed.Q)
-				{
-					changeNoteSustain(-Conductor.stepCrochet);
-				}
-
-				if (FlxG.keys.justPressed.TAB)
-				{
-					if (FlxG.keys.pressed.SHIFT)
-					{
-						UI_box.selected_tab -= 1;
-						if (UI_box.selected_tab < 0)
-							UI_box.selected_tab = 2;
-					}
-					else
-					{
-						UI_box.selected_tab += 1;
-						if (UI_box.selected_tab >= 3)
-							UI_box.selected_tab = 0;
-					}
-				}
-
-				if (!typingShit.hasFocus)
-				{		
-					if (FlxG.keys.justPressed.R)
-					{
-						if (FlxG.keys.pressed.SHIFT)
-							resetSection(true);
-						else
-							resetSection();
-					}
-		
-					if (FlxG.mouse.wheel != 0)
-					{
-						FlxG.sound.music.pause();
-						vocals.pause();
-		
-						FlxG.sound.music.time -= (FlxG.mouse.wheel * Conductor.stepCrochet * 0.4);
-						vocals.time = FlxG.sound.music.time;
-					}
-				}
-
-                var shiftThing:Int = (FlxG.keys.pressed.SHIFT) ? 4 : 1;
-                if (!movedSomething && !typingShit.hasFocus) {
-                    if (FlxG.keys.justPressed.RIGHT || FlxG.keys.justPressed.D)
-                        changeSection(curSection + shiftThing, true);
-                    if (FlxG.keys.justPressed.LEFT || FlxG.keys.justPressed.A)
-                        changeSection(curSection - shiftThing, true);
-                }
-		}
-
-        if (FlxG.keys.pressed.CONTROL && FlxG.keys.justPressed.C && selectedEventsGroup.length > 0) {
-            copyBufferEvents = [];
-            for (ev in selectedEventsGroup) {
-                copyBufferEvents.push([
-                    ev.thisEvent.strumtime,
-                    ev.thisEvent.event,
-                    ev.thisEvent.variable1,
-                    ev.thisEvent.variable2
-                ]);
-            }
-        }
-
-        if (FlxG.keys.pressed.CONTROL && FlxG.keys.justPressed.V && copyBufferEvents.length > 0) {
-            var minTime:Float = copyBufferEvents[0][0];
-            for (e in copyBufferEvents) if (e[0] < minTime) minTime = e[0];
-
-            for (e in copyBufferEvents) {
-                var newTime:Float = curStep * Conductor.stepCrochet + (e[0] - minTime);
-                var newEventData = {
-                    strumtime: newTime,
-                    event: e[1],
-                    variable1: e[2],
-                    variable2: e[3]
-                };
-                _song.events.push(newEventData);
-            }
-            updateGrid();
-        }
-
-		if (!isSelecting && FlxG.mouse.x < 0 && FlxG.mouse.x >= -40 && FlxG.mouse.y >= eventGridBG.y && FlxG.mouse.y < eventGridBG.height) {
-			dummyArrow.x = eventGridBG.x;
-
-			if (FlxG.keys.pressed.ALT)
-				dummyArrow.y = FlxG.mouse.y;
-			else
-				dummyArrow.y = Math.floor(FlxG.mouse.y / GRID_SIZE) * GRID_SIZE;
-
-			if (FlxG.mouse.justPressed) {
-				if (FlxG.mouse.overlaps(curRenderedEvents)) {
-					curSelectedEvents = [];
-
-					curRenderedEvents.forEach(function(event:Event) {
-						if (FlxG.mouse.overlaps(event)) {
-							if (FlxG.keys.pressed.CONTROL) {
-                                var strum = event.thisEvent.strumtime;
-                                curSelectedEvents = _song.events.filter(function(e) return Math.abs(e.strumtime - strum) < 2);
-                                curEditingEventIndex = 0;
-								loadCurEvent();
-							} else {
-								deleteEvent(event);
-							}
-						}
-					});
-				} else {
-					UI_box.selected_tab_id = 'Events';
-					addEvent();
-				}
-			}
-
-			if (FlxG.mouse.justPressedRight) {
-				if (FlxG.mouse.overlaps(curRenderedEvents)) {
-					curSelectedEvents = [];
-					curRenderedEvents.forEach(function(event:Event) {
-						if (FlxG.mouse.overlaps(event)) {
-                            var strum = event.thisEvent.strumtime;
-                            curSelectedEvents = _song.events.filter(function(e) return Math.abs(e.strumtime - strum) < 2);
-                            curEditingEventIndex = 0;
-							loadCurEvent();
-						}
-					});
-				}
-			}
-		}
-
-		_song.bpm = tempBpm;
-
-		bpmTxt.text = Std.string(FlxMath.roundDecimal(Conductor.songPosition / 1000, 2))
-		    + " / "
-		    + Std.string(FlxMath.roundDecimal(FlxG.sound.music.length / 1000, 2))
-		    + "\nSection: "
-		    + Std.string(curSection)
-		    + "\nStep: "
-		    + Std.string(curStep)
-		    + "\nBeat: "
-		    + Std.string(curBeat);
-		super.update(elapsed);
-	}
-
-	function changeNoteSustain(value:Float):Void
-	{
-		if (curSelectedNote != null)
-		{
-			if (curSelectedNote[2] != null)
-			{
-				curSelectedNote[2] += value;
-				curSelectedNote[2] = Math.max(curSelectedNote[2], 0);
-			}
-		}
-
-		updateNoteUI();
-		updateGrid();
-	}
-
-	function recalculateSteps():Int
-	{
-		var lastChange:BPMChangeEvent = {
-			stepTime: 0,
-			songTime: 0,
-			bpm: 0
-		}
-		for (i in 0...Conductor.bpmChangeMap.length)
-		{
-			if (FlxG.sound.music.time > Conductor.bpmChangeMap[i].songTime)
-				lastChange = Conductor.bpmChangeMap[i];
-		}
-
-		curStep = lastChange.stepTime + Math.floor((FlxG.sound.music.time - lastChange.songTime) / Conductor.stepCrochet);
-		updateBeat();
-
-		return curStep;
-	}
-
-	function resetSection(songBeginning:Bool = false):Void
-	{
-		updateGrid();
-
-		FlxG.sound.music.pause();
-		vocals.pause();
-
-		// Basically old shit from changeSection???
-		FlxG.sound.music.time = sectionStartTime();
-
-		if (songBeginning)
-		{
-			FlxG.sound.music.time = 0;
-			curSection = 0;
-		}
-
-		vocals.time = FlxG.sound.music.time;
-		updateCurStep();
-
-		updateGrid();
-		updateSectionUI();
-	}
-
-	function changeSection(sec:Int = 0, ?updateMusic:Bool = true):Void
-	{
-		if (_song.notes[sec] != null)
-		{
-			curSection = sec;
-
-            if (_song.notes[curSection] != null) {
-                var sectionData = _song.notes[curSection];
-                if (Reflect.hasField(sectionData, "sectionBeats")) {
-                    var beats = Reflect.field(sectionData, "sectionBeats");
-                    if (sectionData.lengthInSteps == 0 || sectionData.lengthInSteps == -1) {
-                         sectionData.lengthInSteps = Std.int(beats * 4);
+                if (hit != null) {
+                    if (ctrl || right) selectNote(hit);
+                    else deleteNote(hit);
+                } else if (!right) addNote();
+            } else {
+                var eventHit:Event = null;
+                for (event in curRenderedEvents.members) {
+                    if (event != null && containsPoint(event, mouseX, mouseY)) {
+                        if (eventHit == null || Math.abs(event.y - mouseY) < Math.abs(eventHit.y - mouseY)) eventHit = event;
                     }
                 }
-                stepperLength.value = sectionData.lengthInSteps;
-            }
-
-			updateGrid();
-
-			if (updateMusic)
-			{
-				FlxG.sound.music.pause();
-				vocals.pause();
-
-				/*var daNum:Int = 0;
-					var daLength:Float = 0;
-					while (daNum <= sec)
-					{
-						daLength += lengthBpmBullshit();
-						daNum++;
-				}*/
-
-				FlxG.sound.music.time = sectionStartTime();
-				vocals.time = FlxG.sound.music.time;
-				updateCurStep();
-			}
-
-			// updateGrid();
-			updateSectionUI();
-		}
-	}
-
-	function copySection(?sectionNum:Int = 1)
-	{
-		recordUndoState();
-
-		var daSec = FlxMath.maxInt(curSection, sectionNum);
-
-		for (note in _song.notes[daSec - sectionNum].sectionNotes)
-		{
-			var strum = note[0] + Conductor.stepCrochet * (_song.notes[daSec].lengthInSteps * sectionNum);
-
-			var copiedNote:Array<Dynamic> = [strum, note[1], note[2]];
-			_song.notes[daSec].sectionNotes.push(copiedNote);
-		}
-
-		updateGrid();
-	}
-
-	function updateSectionUI():Void
-	{
-		var sec = _song.notes[curSection];
-
-		stepperLength.value = sec.lengthInSteps;
-		check_mustHitSection.checked = sec.mustHitSection;
-		check_altAnim.checked = sec.altAnim;
-		check_changeBPM.checked = sec.changeBPM;
-		stepperSectionBPM.value = sec.bpm;
-
-		updateHeads();
-	}
-
-    function generateWaveform():Void
-    {
-        if (waveformSprite == null) return;
-
-        waveformSprite.pixels.fillRect(
-            new openfl.geom.Rectangle(0, 0, waveformSprite.width, waveformSprite.height), 
-            0x00000000
-        );
-
-        if (!showWaveform) return;
-
-        for (i in -1...2) 
-        {
-            var sectionIdx:Int = curSection + i;
-            if (sectionIdx >= 0 && sectionIdx < _song.notes.length) 
-            {
-                drawSectionWaveform(sectionIdx, i + 1);
-            }
-        }
-
-        waveformSprite.dirty = true;
-        waveformSprite.y = gridBG.y - gridBG.height;
-    }
-
-    function drawSectionWaveform(sec:Int, blockIdx:Int):Void
-    {
-        var st:Float = 0;
-        for (i in 0...sec) st += _song.notes[i].lengthInSteps * Conductor.stepCrochet;
-        var et:Float = st + (_song.notes[sec].lengthInSteps * Conductor.stepCrochet);
-
-        var tempWavData:Array<Array<Array<Float>>> = [
-            [new Array<Float>(), new Array<Float>()], 
-            [new Array<Float>(), new Array<Float>()]
-        ];
-
-        @:privateAccess
-        if (_song.needsVoices && vocals != null && vocals._sound != null) {
-            var buffer = vocals._sound.__buffer;
-            if (buffer != null) {
-                tempWavData = getWaveformData(buffer, buffer.data, st, et, 0.8, tempWavData, gridBG.height);
-            }
-        }
-
-        var hWidth:Int = Std.int(gridBG.width / 2);
-        var yOffset:Float = blockIdx * gridBG.height;
-
-        for (i in 0...Std.int(gridBG.height)) {
-            var lmin:Float = 0; var lmax:Float = 0;
-            var rmin:Float = 0; var rmax:Float = 0;
-
-            if (i < tempWavData[0][0].length) lmin = tempWavData[0][0][i];
-            if (i < tempWavData[0][1].length) lmax = tempWavData[0][1][i];
-            if (i < tempWavData[1][0].length) rmin = tempWavData[1][0][i];
-            if (i < tempWavData[1][1].length) rmax = tempWavData[1][1][i];
-
-            var leftSize:Float = (lmin + lmax) * hWidth;
-            var rightSize:Float = (rmin + rmax) * hWidth;
-            var finalWidth:Float = leftSize + rightSize;
-            if (finalWidth < 1) finalWidth = 1;
-
-            waveformSprite.pixels.fillRect(
-                new openfl.geom.Rectangle(hWidth - leftSize, yOffset + i, finalWidth, 1),
-                waveColor
-            );
-        }
-    }
-    
-    function getWaveformData(buffer:Dynamic, bytes:lime.utils.UInt8Array, time:Float, endTime:Float, multiply:Float, array:Array<Array<Array<Float>>>, steps:Float):Array<Array<Array<Float>>>
-    {
-        var khz:Float = (buffer.sampleRate / 1000);
-        var channels:Int = buffer.channels;
-        var index:Int = Std.int(time * khz);
-        var samplesToProcess:Float = (endTime - time) * khz;
-        var samplesPerRow:Float = samplesToProcess / steps;
-
-        var gotIndex:Int = 0;
-        var rows:Float = 0;
-        var lmin:Float = 0; var lmax:Float = 0;
-        var rmin:Float = 0; var rmax:Float = 0;
-
-        while (index < (bytes.length / (channels * 2)) && gotIndex < steps) {
-            var byteIdx:Int = index * channels * 2;
-            if (byteIdx + 1 < bytes.length) {
-                var raw:Int = (bytes[byteIdx + 1] << 8) | bytes[byteIdx];
-                if (raw > 32767) raw -= 65536;
-                var sample:Float = raw / 32768;
-
-                if (sample > 0) { if (sample > lmax) lmax = sample; }
-                else { if (sample < lmin) lmin = Math.abs(sample); }
-
-                if (channels >= 2 && byteIdx + 3 < bytes.length) {
-                    var rawR:Int = (bytes[byteIdx + 3] << 8) | bytes[byteIdx + 2];
-                    if (rawR > 32767) rawR -= 65536;
-                    var sampleR:Float = rawR / 32768;
-                    if (sampleR > 0) { if (sampleR > rmax) rmax = sampleR; }
-                    else { if (sampleR < rmin) rmin = Math.abs(sampleR); }
+                if (eventHit != null) {
+                    if (right || ctrl) {
+                        var t = eventHit.thisEvent.strumtime;
+                        if (!ctrl) clearSelection();
+                        if (!selectionEvents.contains(eventHit.thisEvent)) selectionEvents.push(eventHit.thisEvent);
+                        curSelectedEvents = _song.events.filter(function(e) return Math.abs(e.strumtime - t) < 0.5);
+                        curEditingEventIndex = 0;
+                        UI_box.selected_tab_id = "Events";
+                        loadCurEvent();
+                        updateGrid();
+                    } else deleteEvent(eventHit);
+                } else if (!right) {
+                    UI_box.selected_tab_id = "Events";
+                    addEvent();
                 }
             }
+        }
 
-            if (rows >= samplesPerRow) {
-                if (array[0][0].length <= gotIndex) {
-                    array[0][0].push(lmin * multiply);
-                    array[0][1].push(lmax * multiply);
-                    array[1][0].push(rmin * multiply);
-                    array[1][1].push(rmax * multiply);
+        // Timeline input is screen-space, not affected by the moving camera.
+        if (timelineBG != null && FlxG.mouse.justPressed) {
+            var point = FlxG.mouse.getScreenPosition();
+            if (point.x >= timelineBG.x && point.x < timelineBG.x + timelineBG.width
+                && point.y >= timelineBG.y && point.y < timelineBG.y + timelineBG.height)
+                seek((point.x - timelineBG.x) / timelineBG.width * FlxG.sound.music.length);
+            point.put();
+        }
+
+        if (!FlxG.keys.pressed.ENTER) enterUsedByHold = false;
+        if (!focus && !isSelecting) {
+            if (ctrl) {
+                if (!panel && FlxG.mouse.wheel != 0) setZoom(zoomIndex + (FlxG.mouse.wheel > 0 ? 1 : -1));
+                if (FlxG.keys.justPressed.Z) { if (shift) redo(); else undo(); }
+                else if (FlxG.keys.justPressed.Y) redo();
+                else if (FlxG.keys.justPressed.S) saveLevel();
+                else if (FlxG.keys.justPressed.A) selectAll();
+                else if (FlxG.keys.justPressed.C) copySelection();
+                else if (FlxG.keys.justPressed.X) { copySelection(); deleteSelection(); }
+                else if (FlxG.keys.justPressed.V) pasteSelection(snappedPlayhead());
+            } else {
+                if (FlxG.keys.justPressed.SPACE) togglePlayback();
+                if (FlxG.keys.justPressed.ENTER && !enterUsedByHold) { launchPlayState(); return; }
+                if (FlxG.keys.justPressed.ESCAPE) { clearSelection(); updateGrid(); }
+                if (FlxG.keys.justPressed.BACKSPACE || FlxG.keys.justPressed.DELETE) deleteSelection();
+                if (FlxG.keys.justPressed.Q) changeNoteSustain(-1);
+                if (FlxG.keys.justPressed.E) changeNoteSustain(1);
+                if (FlxG.keys.justPressed.R) resetSection(shift);
+                if (FlxG.keys.justPressed.TAB) UI_box.selected_tab = (UI_box.selected_tab + (shift ? 4 : 1)) % 5;
+                var hasSelection = selectionNotes.length > 0 || selectionEvents.length > 0;
+                if (hasSelection) {
+                    if (FlxG.keys.justPressed.UP) moveSelection(-1, 0);
+                    if (FlxG.keys.justPressed.DOWN) moveSelection(1, 0);
+                    if (FlxG.keys.justPressed.LEFT) moveSelection(0, -1);
+                    if (FlxG.keys.justPressed.RIGHT) moveSelection(0, 1);
                 } else {
-                    array[0][0][gotIndex] += lmin * multiply;
-                    array[0][1][gotIndex] += lmax * multiply;
-                    array[1][0][gotIndex] += rmin * multiply;
-                    array[1][1][gotIndex] += rmax * multiply;
+                    if (FlxG.keys.justPressed.LEFT) changeSection(curSection - (shift ? 4 : 1));
+                    if (FlxG.keys.justPressed.RIGHT) jumpToSection(curSection + (shift ? 4 : 1));
                 }
+                if (FlxG.keys.justPressed.A) changeSection(curSection - (shift ? 4 : 1));
+                if (FlxG.keys.justPressed.D) jumpToSection(curSection + (shift ? 4 : 1));
 
-                lmin = 0; lmax = 0; rmin = 0; rmax = 0;
-                rows = 0;
-                gotIndex++;
+                if (!panel && (FlxG.keys.pressed.W || FlxG.keys.pressed.S)) {
+                    var direction = FlxG.keys.pressed.W ? -1 : 1;
+                    if (!shift) seek(FlxG.sound.music.time + direction * 700 * elapsed);
+                    else if (FlxG.keys.justPressed.W || FlxG.keys.justPressed.S)
+                        seek(timing.timeAt(timing.stepAt(FlxG.sound.music.time) + direction * 16.0 / gridSnap));
+                }
+                if (!panel && FlxG.mouse.wheel != 0)
+                    seek(FlxG.sound.music.time - FlxG.mouse.wheel * timing.stepMs(curSection) * 0.4);
+                if (recordMode) recordKeyboard();
             }
-
-            index++;
-            rows++;
         }
-        return array;
+
+        if (autosaveDelay >= 0) {
+            autosaveDelay -= elapsed;
+            if (autosaveDelay <= 0) {
+                autosaveDelay = -1;
+                if (autosaveEnabled) autosaveSong();
+            }
+        }
+        if (statusTime > 0) statusTime -= elapsed;
+        updateInterface();
+        super.update(elapsed);
+        // MusicBeatState uses global stepCrochet; restore accurate editor step after its update.
+        recalculateSteps();
     }
 
-	function updateHeads():Void
-	{
-        var healthIconP1:String = loadHealthIconFromCharacter(_song.player1);
-        var healthIconP2:String = loadHealthIconFromCharacter(_song.player2);
+    function recalculateSteps():Int {
+        curStep = Math.floor(timing.stepAt(FlxG.sound.music.time) + 0.000001);
+        updateBeat();
+        return curStep;
+    }
 
-		if (check_mustHitSection.checked)
-		{
-			leftIcon.changeIcon(healthIconP1);
- 			rightIcon.changeIcon(healthIconP2);
-		}
-		else
-		{
-			leftIcon.changeIcon(healthIconP2);
- 			rightIcon.changeIcon(healthIconP1);
-		}
-	}
+    function resetSection(songBeginning:Bool = false):Void {
+        changeSection(songBeginning ? 0 : curSection);
+    }
+
+    function changeSection(sec:Int = 0, ?updateMusic:Bool = true):Void {
+        if (sec < 0 || sec >= _song.notes.length) return;
+        if (updateMusic && timing.start(sec) > audioLimit()) {
+            showStatus("Section is beyond the audio");
+            return;
+        }
+        curSection = sec;
+        if (updateMusic) {
+            togglePlayback(false);
+            if (loopSection) loopIndex = curSection;
+            FlxG.sound.music.time = FlxMath.bound(timing.start(sec), 0, audioLimit());
+            if (vocals.length > 0) vocals.time = FlxG.sound.music.time;
+        }
+        Conductor.changeBPM(15000.0 / timing.stepMs(curSection));
+        updateSectionUI();
+        recalculateSteps();
+        if (updateMusic) positionViewport(FlxG.sound.music.time);
+    }
+
+    function jumpToSection(sec:Int):Void {
+        if (sec < 0) return;
+        if (sec >= _song.notes.length) {
+            // Extend only inside the actual track.
+            if (timing.start(timing.count) > audioLimit()) {
+                showStatus("End of audio");
+                return;
+            }
+            recordUndoState();
+            var end = timing.start(timing.count);
+            var duration = timing.stepMs(timing.count - 1) * 16;
+            while (_song.notes.length <= sec && end <= audioLimit() && _song.notes.length < 10000) {
+                addSection();
+                end += duration;
+            }
+            rebuildTiming();
+        }
+        changeSection(Std.int(Math.min(sec, _song.notes.length - 1)));
+    }
+
+    function copySection(?sectionNum:Int = 1):Void {
+        var from = curSection - sectionNum;
+        if (from < 0 || from == curSection || from >= _song.notes.length) {
+            showStatus("Section does not exist");
+            return;
+        }
+        recordUndoState();
+        clearSelection();
+        var source:Array<Dynamic> = _song.notes[from].sectionNotes.copy();
+        for (n in source) {
+            var note:Array<Dynamic> = cast n;
+            var copy = note.copy();
+            var relativeSteps = (note[0] - timing.start(from)) / timing.stepMs(from);
+            copy[0] = timing.start(curSection) + relativeSteps * timing.stepMs(curSection);
+            copy[2] = note[2] / timing.stepMs(from) * timing.stepMs(curSection);
+            if (copy[0] >= timing.start(curSection) && copy[0] < timing.end(curSection) && copy[0] <= audioLimit() && !noteExists(copy[0], copy[1])) {
+                _song.notes[curSection].sectionNotes.push(copy);
+                selectionNotes.push(copy);
+            }
+        }
+        updateGrid();
+        showStatus("Section copied");
+    }
+
+    function updateSectionUI():Void {
+        if (stepperLength == null) return;
+        var sec = _song.notes[curSection];
+        syncingUI = true;
+        stepperLength.value = sec.lengthInSteps;
+        check_mustHitSection.checked = sec.mustHitSection;
+        check_altAnim.checked = sec.altAnim;
+        check_changeBPM.checked = sec.changeBPM;
+        stepperSectionBPM.value = sec.bpm;
+        if (jumpStepper != null) jumpStepper.value = curSection;
+        syncingUI = false;
+        updateHeads();
+    }
+
+    function updateHeads():Void {
+        if (leftIcon == null || rightIcon == null) return;
+        try {
+            var mustHit = _song.notes[curSection].mustHitSection;
+            var key = _song.player1 + ":" + _song.player2 + ":" + mustHit;
+            if (headKey == key) return;
+            var p1 = loadHealthIconFromCharacter(_song.player1);
+            var p2 = loadHealthIconFromCharacter(_song.player2);
+            headKey = key;
+            leftIcon.changeIcon(mustHit ? p1 : p2);
+            rightIcon.changeIcon(mustHit ? p2 : p1);
+            leftIcon.setGraphicSize(32, 32);
+            leftIcon.updateHitbox();
+            rightIcon.setGraphicSize(32, 32);
+            rightIcon.updateHitbox();
+            leftIcon.setPosition(chartScreenX + 5, 86);
+            rightIcon.setPosition(chartScreenX + GRID_SIZE * 4 + 5, 86);
+        } catch (e:Dynamic) {
+            Logger.log("Chart editor: cannot load character icon: " + e);
+        }
+    }
 
 	function loadHealthIconFromCharacter(char:String) {
+        if (iconCache.exists(char)) return iconCache.get(char);
         var rawJson = null;
 
         #if sys
@@ -1760,323 +1643,968 @@ class ChartingEditorState extends MusicBeatState
         }
 
         var json:game.Character.CharJson = cast Json.parse(rawJson);
+        iconCache.set(char, json.healthIcon);
         return json.healthIcon;
     }
 
-	function updateNoteUI():Void
-	{
-		if (curSelectedNote != null)
-			stepperSusLength.value = curSelectedNote[2];
-	}
 
-	function updateGrid():Void
-	{
-        oldSelectionData = []; 
+    function holdLength(note:Array<Dynamic>):Float {
+        var value = Std.parseFloat(Std.string(note[2]));
+        return Math.isFinite(value) ? Math.max(0, value) : 0;
+    }
 
-        for (note in selectedNotesGroup) {
-            if (note != null) oldSelectionData.push({time: note.strumTime, data: note.noteData});
+    function holdText(value:Float):String {
+        return Std.string(FlxMath.roundDecimal(value, 3));
+    }
+
+    function syncHoldInput():Void {
+        if (sustainInput == null) return;
+        var old = syncingUI;
+        syncingUI = true;
+        sustainInput.text = holdText(curSelectedNote != null ? holdLength(curSelectedNote) : brushSustain);
+        syncingUI = old;
+        updateHoldInfo();
+    }
+
+    function updateHoldInfo():Void {
+        if (sustainInfo == null) return;
+        sustainInfo.color = ChartEditorTheme.ACCENT;
+        if (selectionNotes.length == 0) {
+            sustainInfo.text = "NEW NOTE: " + holdText(brushSustain) + " ms - set length before placing";
+        } else {
+            var length = holdLength(selectionNotes[0]);
+            var mixed = false;
+            for (note in selectionNotes) if (Math.abs(holdLength(note) - length) > 0.001) mixed = true;
+            var start:Float = selectionNotes[0][0];
+            var steps = timing.stepAt(start + length) - timing.stepAt(start);
+            sustainInfo.text = selectionNotes.length + " SELECTED / " + (mixed ? "Mixed lengths" : holdText(length) + " ms (" + FlxMath.roundDecimal(steps, 2) + " steps)")
+                + "\nChanges apply instantly";
         }
+    }
 
-        selectedNotesGroup = [];
-		selectedEventsGroup = [];
+    function updateNoteUI():Void {
+        holdEditSession = false;
+        syncHoldInput();
+        if (curSelectedNote == null || inputNoteType == null) return;
+        syncingUI = true;
+        inputNoteType.text = curSelectedNote.length > 3 && curSelectedNote[3] != null ? curSelectedNote[3] : "";
+        syncingUI = false;
+    }
 
-		curRenderedNotes.clear();
-		curRenderedSustains.clear();
-		curRenderedEvents.clear();
-		ignoreRenderShit.clear();
+    inline function pixelsPerStep():Float return GRID_SIZE * zoomValues[zoomIndex] / 100.0;
+    inline function worldY(time:Float):Float return timing.stepAt(time) * pixelsPerStep();
+    inline function noteSize():Int return Std.int(FlxMath.bound(pixelsPerStep() * 16 / gridSnap, 8, GRID_SIZE));
+    inline function containsPoint(sprite:FlxSprite, x:Float, y:Float):Bool {
+        return x >= sprite.x && x < sprite.x + sprite.width && y >= sprite.y && y < sprite.y + sprite.height;
+    }
 
-		var sectionInfo:Array<Dynamic> = _song.notes[curSection].sectionNotes;
+    function setZoom(index:Int):Void {
+        index = Std.int(FlxMath.bound(index, 0, zoomValues.length - 1));
+        if (index == zoomIndex) return;
+        zoomIndex = index;
+        if (zoomButton != null) zoomButton.label.text = zoomValues[index] + "%";
+        clearGridChunks();
+        clearGridTextures();
+        gridStyle = zoomIndex + ":" + gridSnap;
+        clearNoteSprites();
+        viewportBucket = -99999;
+        positionViewport(FlxG.sound.music.time);
+    }
 
-		if (_song.notes[curSection].changeBPM && _song.notes[curSection].bpm > 0)
-		{
-			Conductor.changeBPM(_song.notes[curSection].bpm);
-			FlxG.log.add('CHANGED BPM!');
-		}
-		else
-		{
-			// get last bpm
-			var daBPM:Float = _song.bpm;
-			for (i in 0...curSection)
-				if (_song.notes[i].changeBPM)
-					daBPM = _song.notes[i].bpm;
-			Conductor.changeBPM(daBPM);
-		}
-
-		/* // PORT BULLSHIT, INCASE THERE'S NO SUSTAIN DATA FOR A NOTE
-			for (sec in 0..._song.notes.length)
-			{
-				for (notesse in 0..._song.notes[sec].sectionNotes.length)
-				{
-					if (_song.notes[sec].sectionNotes[notesse][2] == null)
-					{
-						Logger.log('SUS NULL');
-						_song.notes[sec].sectionNotes[notesse][2] = 0;
-					}
-				}
-			}
-		*/
-
-        if ((curSection - 1) >= 0 && _song.notes[curSection - 1] != null) {
-            for (i in _song.notes[curSection - 1].sectionNotes) generateSection(i, -1, curSection);
+    function positionViewport(time:Float):Void {
+        if (timing == null) return;
+        var y = worldY(time);
+        FlxG.camera.scroll.set(-chartScreenX, y - (chartTop + chartBottom) / 2);
+        if (strumLine != null) {
+            strumLine.y = y;
+            playheadGlow.y = y - 3;
         }
-        if (curSection < _song.notes.length - 1 && _song.notes[curSection + 1] != null) {
-            for (i in _song.notes[curSection + 1].sectionNotes) generateSection(i, 1, curSection);
-        }
-        for (i in sectionInfo) generateSection(i, 0, curSection);
+        refreshViewport(time);
+    }
 
-        if (_song.events != null) 
-        {
-            var viewStart:Float = sectionStartTime(curSection - 1);
-            var viewEnd:Float = sectionStartTime(curSection + 2);
-            for (e in _song.events) 
-            {
-                if (e != null && e.strumtime >= viewStart && e.strumtime < viewEnd) 
-                {
-                    var visualOffset:Int = 0;
-                    if (e.strumtime < sectionStartTime(curSection)) 
-                        visualOffset = -1;
-                    else if (e.strumtime >= sectionStartTime(curSection + 1)) 
-                        visualOffset = 1;
-                    generateEventSection(e, visualOffset, curSection);
+    inline function roleColor(player:Bool):Int return player ? ChartEditorTheme.ACCENT : ChartEditorTheme.PURPLE;
+    inline function rolePanel(player:Bool):Int return player ? 0xFF1E4245 : 0xFF3B2C51;
+
+    function shortCharacter(value:String):String {
+        if (value == null) return "";
+        return value.length > 19 ? value.substr(0, 16) + "..." : value;
+    }
+
+    function removeSectionMarkers(key:String):Void {
+        var labels = sectionMarkers.get(key);
+        if (labels == null) return;
+        for (label in labels) {
+            sectionMarkerGroup.remove(label, true);
+            label.destroy();
+        }
+        sectionMarkers.remove(key);
+    }
+
+    function removeGridTile(key:String):Void {
+        var tile = gridChunks.get(key);
+        if (tile != null) {
+            sectionBGs.remove(tile, true);
+            tile.destroy();
+            gridChunks.remove(key);
+        }
+        removeSectionMarkers(key);
+        if (waveChunks.exists(key)) {
+            var wave = waveChunks.get(key);
+            waveformGroup.remove(wave, true);
+            wave.destroy();
+            waveChunks.remove(key);
+        }
+    }
+
+    function invalidateSectionTiles(sec:Int):Void {
+        var prefix = sec + ":";
+        for (key in [for (id in gridChunks.keys()) id])
+            if (StringTools.startsWith(key, prefix)) removeGridTile(key);
+        viewportBucket = -99999;
+        positionViewport(FlxG.sound.music.time);
+    }
+
+    function addSectionMarkers(key:String, sec:Int, absolute:Int):Void {
+        var mustHit = _song.notes[sec].mustHitSection;
+        var y = absolute * pixelsPerStep() + 2;
+        var fontSize = pixelsPerStep() <= 24 ? 9 : 12;
+        var labels:Array<FlxText> = [];
+        var number = ChartEditorTheme.text(-GRID_SIZE, y, GRID_SIZE, "S" + sec, fontSize, ChartEditorTheme.EVENT, "center");
+        labels.push(number);
+        for (side in 0...2) {
+            var player = ChartTimeline.playerLane(side * 4, mustHit);
+            var tag = ChartEditorTheme.text(side * GRID_SIZE * 4 + 4, y, GRID_SIZE * 4 - 8,
+                player ? "PLAYER" : "OPPONENT", fontSize, roleColor(player), "center");
+            // Draw labels below notes so an arrow at the section start remains clickable.
+            labels.push(tag);
+        }
+        for (label in labels) {
+            label.wordWrap = false;
+            sectionMarkerGroup.add(label);
+        }
+        sectionMarkers.set(key, labels);
+    }
+
+    function clearGridChunks():Void {
+        for (key in [for (id in sectionMarkers.keys()) id]) removeSectionMarkers(key);
+        for (sprite in gridChunks) sprite.destroy();
+        for (sprite in waveChunks) sprite.destroy();
+        sectionBGs.clear();
+        waveformGroup.clear();
+        gridChunks.clear();
+        waveChunks.clear();
+        viewportBucket = -99999;
+    }
+
+    function clearGridTextures():Void {
+        for (sprite in gridTextures) sprite.destroy();
+        gridTextures.clear();
+    }
+
+    function clearNoteSprites():Void {
+        for (sprite in noteSprites) sprite.destroy();
+        for (sprite in tailSprites) sprite.destroy();
+        for (sprite in holdCaps) sprite.destroy();
+        for (sprite in eventSprites) sprite.destroy();
+        curRenderedNotes.clear();
+        curRenderedSustains.clear();
+        holdCapGroup.clear();
+        curRenderedEvents.clear();
+        noteSprites.clear();
+        tailSprites.clear();
+        holdCaps.clear();
+        eventSprites.clear();
+        noteSources.clear();
+    }
+
+    // Only actual chart edits re-index the song; transport never rebuilds the index.
+    function updateGrid():Void {
+        if (timing == null || curRenderedNotes == null) return;
+        var stage = ChartNoteArt.resolveStage(_song);
+        if (noteArtStage != stage) {
+            clearNoteSprites();
+            noteArt.destroy();
+            noteArt = new ChartNoteArt(stage);
+            noteArtStage = stage;
+        }
+        var existing:haxe.ds.ObjectMap<Array<Dynamic>, Bool> = new haxe.ds.ObjectMap();
+        renderNotes = [];
+        totalNotes = 0;
+        for (sec in _song.notes) for (raw in sec.sectionNotes) {
+            var n:Array<Dynamic> = cast raw;
+            existing.set(n, true);
+            totalNotes++;
+            var lane = Std.int(n[1]);
+            var time:Float = n[0];
+            if (lane >= 0 && lane < 8 && Math.isFinite(time)) {
+                var type:String = n.length > 3 && n[3] != null ? n[3] : "";
+                noteArt.preload(lane, type, holdLength(n) > 0);
+                renderNotes.push({data: n, time: time, endTime: time + holdLength(n)});
+            }
+        }
+        renderNotes.sort(function(a,b) return Reflect.compare(a.time,b.time));
+        prefixEnd = [];
+        var maxEnd:Float = -1;
+        for (n in renderNotes) {
+            maxEnd = Math.max(maxEnd, n.endTime);
+            prefixEnd.push(maxEnd);
+        }
+        renderEvents = _song.events.copy();
+        renderEvents.sort(function(a,b) return Reflect.compare(a.strumtime,b.strumtime));
+        selectionNotes = selectionNotes.filter(function(n) return existing.exists(n));
+        selectionEvents = selectionEvents.filter(function(e) return _song.events.contains(e));
+        if (curSelectedNote != null && !existing.exists(curSelectedNote)) curSelectedNote = null;
+        if (curSelectedNote == null && selectionNotes.length > 0) curSelectedNote = selectionNotes[0];
+        if (sustainInput != null && !sustainInput.hasFocus) syncHoldInput();
+        else updateHoldInfo();
+        curSelectedEvents = curSelectedEvents.filter(function(e) return _song.events.contains(e));
+        curEditingEventIndex = curSelectedEvents.length == 0 ? 0 : Std.int(Math.min(curEditingEventIndex, curSelectedEvents.length - 1));
+        clearNoteSprites();
+        // Ordinary note edits retain the grid and waveform. Only grid settings invalidate them.
+        var style = zoomIndex + ":" + gridSnap;
+        if (style != gridStyle) {
+            clearGridChunks();
+            clearGridTextures();
+            gridStyle = style;
+        }
+        viewportBucket = -99999;
+        positionViewport(FlxG.sound.music.time);
+    }
+
+    function refreshViewport(time:Float):Void {
+        var step = timing.stepAt(time);
+        // Keep more than a screen of preloaded tiles; section boundaries are not special.
+        var bucket = Math.floor(step / 8);
+        if (bucket == viewportBucket) return;
+        viewportBucket = bucket;
+        var radius = Math.ceil(FlxG.height / pixelsPerStep()) + 16;
+        var from = Math.max(0, bucket * 8 - radius);
+        var to = Math.min(timing.steps[timing.count], bucket * 8 + radius + 8);
+        var fromTime = timing.timeAt(from);
+        var toTime = timing.timeAt(to);
+        var keep:Map<String, Bool> = new Map();
+        var first = timing.sectionAtStep(from);
+        var last = timing.sectionAtStep(to);
+        for (sec in first...(last + 1)) {
+            var length = timing.steps[sec + 1] - timing.steps[sec];
+            var local = Std.int(Math.max(0, Math.floor((from - timing.steps[sec]) / 8) * 8));
+            while (local < length && timing.steps[sec] + local <= to) {
+                var chunkLength = Std.int(Math.min(8, length - local));
+                var key = sec + ":" + local;
+                keep.set(key, true);
+                if (!gridChunks.exists(key)) {
+                    var absolute = timing.steps[sec] + local;
+                    var mustHit = _song.notes[sec].mustHitSection;
+                    var textureKey = chunkLength + ":" + (local == 0) + ":" + mustHit;
+                    var texture = gridTextures.get(textureKey);
+                    if (texture == null) {
+                        texture = new FlxSprite();
+                        drawGridTile(texture, local, chunkLength, mustHit);
+                        gridTextures.set(textureKey, texture);
+                    }
+                    var tile = new FlxSprite(-GRID_SIZE, absolute * pixelsPerStep()).loadGraphic(texture.graphic);
+                    gridChunks.set(key, tile);
+                    sectionBGs.add(tile);
+                    if (local == 0) addSectionMarkers(key, sec, absolute);
+                }
+                // Waveform tiles are independent of grid tiles. They can arrive
+                // after the async/chunked PCM analysis without rebuilding notes.
+                if (waveRenderKey != "" && !waveChunks.exists(key)) {
+                    var absolute = timing.steps[sec] + local;
+                    var wave = makeWaveTile(absolute, chunkLength);
+                    waveChunks.set(key, wave);
+                    waveformGroup.add(wave);
+                }
+                local += chunkLength;
+            }
+        }
+        for (key in [for (id in gridChunks.keys()) id]) if (!keep.exists(key)) removeGridTile(key);
+
+        // Binary search includes long holds whose heads are earlier than the viewport.
+        var lo = 0;
+        var hi = prefixEnd.length;
+        while (lo < hi) {
+            var mid = (lo + hi) >> 1;
+            if (prefixEnd[mid] < fromTime) lo = mid + 1; else hi = mid;
+        }
+        var wanted:haxe.ds.ObjectMap<Array<Dynamic>, Bool> = new haxe.ds.ObjectMap();
+        var i = lo;
+        while (i < renderNotes.length && renderNotes[i].time <= toTime) {
+            var item = renderNotes[i++];
+            if (item.endTime < fromTime) continue;
+            var n = item.data;
+            wanted.set(n, true);
+            if (!noteSprites.exists(n)) {
+                var lane = Std.int(n[1]);
+                var type:String = n.length > 3 && n[3] != null ? n[3] : "";
+                var sprite = noteArt.arrow(lane, type, noteSize());
+                sprite.setPosition(lane * GRID_SIZE + (GRID_SIZE - sprite.width) / 2, worldY(item.time));
+                if (selectionNotes.contains(n)) sprite.shader = selectShader;
+                noteSprites.set(n, sprite);
+                noteSources.set(sprite, n);
+                curRenderedNotes.add(sprite);
+                if (item.endTime > item.time) {
+                    var selected = selectionNotes.contains(n);
+                    var center = lane * GRID_SIZE + GRID_SIZE / 2;
+                    // Nudge the entire sustain a few pixels up under its head,
+                    // scaled with zoom so the join stays clean at all grid sizes.
+                    var startY = sprite.y + sprite.height * 0.42;
+                    // Compute both endpoints in musical step space, even across BPM changes.
+                    var length = worldY(item.endTime) - worldY(item.time);
+                    var sustain = noteArt.editorHold(lane, type, sprite, center, startY, length, selected);
+                    // The entire selected hold receives the same blue ink accent
+                    // as its head, including the seamless ribbon and rounded cap.
+                    if (selected) {
+                        sustain.body.shader = selectShader;
+                        sustain.cap.shader = selectShader;
+                    }
+                    tailSprites.set(n, sustain.body);
+                    curRenderedSustains.add(sustain.body);
+                    holdCaps.set(n, sustain.cap);
+                    holdCapGroup.add(sustain.cap);
                 }
             }
         }
-
-		generateWaveform();
-	}
-
-    function generateSection(i:Array<Dynamic>, ?addToSection:Int = 0, currentSection:Int) {
-		var section:Int = currentSection + addToSection;
-
-		var daNoteInfo = i[1];
-		var daStrumTime = i[0];
-		var daSus = i[2];
-		var noteType:String = "";
-		if (i.length > 3)
-			noteType = i[3];
-
-		var note:Note = new Note(daStrumTime, daNoteInfo % 4, null, false, noteType);
-		note.sustainLength = daSus;
-		note.setGraphicSize(GRID_SIZE, GRID_SIZE);
-		note.updateHitbox();
-		note.belongsToSection = section;
-		note.x = Math.floor(daNoteInfo * GRID_SIZE);
-		note.y = Math.floor(getYfromStrum((daStrumTime - sectionStartTime(section)) % (Conductor.stepCrochet * _song.notes[section].lengthInSteps), 
-			sectionBGs.members[addToSection + 1]));
-
-		if (daSus > 0) {
-			if (addToSection == 0) {
-				curRenderedSustains.add(setupSusNote(note, daSus, false));
-			} else {
-				ignoreRenderShit.add(setupSusNote(note, daSus, true));
-			}
-		}
-
-		var actualGridCol:Int = Std.int(daNoteInfo);
-        note.shader = null;
-
-        if (addToSection == 0) {
-            for (old in oldSelectionData) {
-                if (Math.abs(old.time - daStrumTime) < 2 && old.data == actualGridCol) {
-                    note.shader = selectShader; 
-                    if (!selectedNotesGroup.contains(note))
-                        selectedNotesGroup.push(note);
-                }
+        for (n in [for (key in noteSprites.keys()) key]) if (!wanted.exists(n)) {
+            var sprite = noteSprites.get(n);
+            noteSources.remove(sprite);
+            curRenderedNotes.remove(sprite, true);
+            sprite.destroy();
+            noteSprites.remove(n);
+            if (tailSprites.exists(n)) {
+                var tail = tailSprites.get(n);
+                curRenderedSustains.remove(tail, true);
+                tail.destroy();
+                tailSprites.remove(n);
+            }
+            if (holdCaps.exists(n)) {
+                var cap = holdCaps.get(n);
+                holdCapGroup.remove(cap, true);
+                cap.destroy();
+                holdCaps.remove(n);
             }
         }
+        lo = 0;
+        hi = renderEvents.length;
+        while (lo < hi) {
+            var mid = (lo + hi) >> 1;
+            if (renderEvents[mid].strumtime < fromTime) lo = mid + 1; else hi = mid;
+        }
+        var wantedEvents:haxe.ds.ObjectMap<ChartEvent, Bool> = new haxe.ds.ObjectMap();
+        i = lo;
+        while (i < renderEvents.length && renderEvents[i].strumtime <= toTime) {
+            var data = renderEvents[i++];
+            wantedEvents.set(data, true);
+            if (!eventSprites.exists(data)) {
+                var ev = new Event(data);
+                ev.setGraphicSize(noteSize(), noteSize());
+                ev.updateHitbox();
+                ev.setPosition(-GRID_SIZE + (GRID_SIZE - ev.width) / 2, worldY(data.strumtime));
+                if (selectionEvents.contains(data)) ev.shader = selectShader;
+                eventSprites.set(data, ev);
+                curRenderedEvents.add(ev);
+            }
+        }
+        for (data in [for (key in eventSprites.keys()) key]) if (!wantedEvents.exists(data)) {
+            var ev = eventSprites.get(data);
+            curRenderedEvents.remove(ev, true);
+            ev.destroy();
+            eventSprites.remove(data);
+        }
+    }
 
-		if (addToSection == 0) {
-			curRenderedNotes.add(note);
-		} else {
-			note.alpha = 0.75;
-			ignoreRenderShit.add(note);
-		}
-	}
+    function drawGridTile(tile:FlxSprite, local:Int, length:Int, mustHit:Bool):Void {
+        var h = Std.int(length * pixelsPerStep());
+        var w = GRID_SIZE * 9;
+        tile.makeGraphic(w, h, ChartEditorTheme.BG, true);
+        var bitmap = tile.pixels;
+        for (lane in 0...9) {
+            for (row in 0...length) {
+                var dark = (lane + row + local) % 2 == 0;
+                var player = ChartTimeline.playerLane(lane - 1, mustHit);
+                var color = lane == 0 ? (dark ? 0xFF2A251F : 0xFF342D25)
+                    : player ? (dark ? 0xFF17373B : 0xFF1D4547)
+                    : (dark ? 0xFF30233E : 0xFF392A49);
+                bitmap.fillRect(new openfl.geom.Rectangle(lane * GRID_SIZE, row * pixelsPerStep(), GRID_SIZE, pixelsPerStep()), color);
+            }
+            bitmap.fillRect(new openfl.geom.Rectangle(lane * GRID_SIZE, 0, 1, h), ChartEditorTheme.BORDER);
+        }
+        var interval = 16.0 / gridSnap;
+        var tick = Math.ceil(local / interval - 0.000001);
+        while (tick * interval < local + length) {
+            var y = Math.round((tick * interval - local) * pixelsPerStep());
+            if (pixelsPerStep() * interval >= 3)
+                bitmap.fillRect(new openfl.geom.Rectangle(0, y, w, 1), 0xFF334355);
+            tick++;
+        }
+        for (row in 0...length) if ((local + row) % 4 == 0)
+            bitmap.fillRect(new openfl.geom.Rectangle(0, row * pixelsPerStep(), w, 2), 0xFF526982);
+        bitmap.fillRect(new openfl.geom.Rectangle(GRID_SIZE * 5, 0, 2, h), ChartEditorTheme.BG);
+        // Persistent color rails + a two-color section edge make a swap obvious at every zoom.
+        bitmap.fillRect(new openfl.geom.Rectangle(GRID_SIZE, 0, 2, h), roleColor(mustHit));
+        bitmap.fillRect(new openfl.geom.Rectangle(GRID_SIZE * 5, 0, 2, h), roleColor(!mustHit));
+        if (local == 0) {
+            bitmap.fillRect(new openfl.geom.Rectangle(0, 0, GRID_SIZE, 3), ChartEditorTheme.EVENT);
+            bitmap.fillRect(new openfl.geom.Rectangle(GRID_SIZE, 0, GRID_SIZE * 4, 3), roleColor(mustHit));
+            bitmap.fillRect(new openfl.geom.Rectangle(GRID_SIZE * 5, 0, GRID_SIZE * 4, 3), roleColor(!mustHit));
+        }
+        tile.dirty = true;
+    }
 
-	function setupSusNote(note:Note, daSus:Float, isNextSection:Bool):FlxSprite {
-		var height:Int = Math.floor(FlxMath.remapToRange(daSus, 0, Conductor.stepCrochet * 16, 0, (gridBG.height)));
-		var minHeight:Int = Std.int((GRID_SIZE / 2) + GRID_SIZE / 2);
-		if(height < minHeight) height = minHeight;
-		if(height < 1) height = 1;
+    function clearWaveTiles():Void {
+        for (sprite in waveChunks) sprite.destroy();
+        waveformGroup.clear();
+        waveChunks.clear();
+        viewportBucket = -99999;
+    }
 
-		var spr:FlxSprite = new FlxSprite(note.x + (GRID_SIZE * 0.5) - 4, note.y + GRID_SIZE / 2).makeGraphic(8, height);
-		if (isNextSection)
-			spr.alpha = 0.75;
-		return spr;
-	}
+    function resetAudioWaveforms():Void {
+        for (cache in audioWaveforms) cache.close();
+        audioWaveforms.clear();
+        waveRenderKey = "";
+        clearWaveTiles();
+    }
 
-	function generateEventSection(i:ChartEvent, ?addToSection:Int = 0, currentSection:Int) {
-		var section:Int = currentSection + addToSection;
+    function setWaveStatus(value:String, failed:Bool = false):Void {
+        if (waveStatus == null) return;
+        if (waveStatus.text != value) waveStatus.text = value;
+        waveStatus.color = failed ? 0xFFFFAA94 : ChartEditorTheme.MUTED;
+    }
 
-		var event:Event = new Event(i);
-		event.setGraphicSize(GRID_SIZE, GRID_SIZE);
-		event.updateHitbox();
-		event.x = -40;
-		event.y = Math.floor(getYfromStrum((i.strumtime - sectionStartTime(section)) % (Conductor.stepCrochet * _song.notes[section].lengthInSteps),
-            eventSectionBGs.members[addToSection + 1]));
+    function updateWaveformProgress():Void {
+        var nextKey = "";
+        if (!showWaveform) setWaveStatus("");
+        else if (waveSource == "Voices" && !_song.needsVoices) {
+            setWaveStatus("No voice track - choose Instrumental", true);
+        } else {
+            var cache = audioWaveforms.get(waveSource);
+            if (cache == null) {
+                var sound = waveSource == "Voices" ? vocals : FlxG.sound.music;
+                cache = new ChartAudioWaveform(audioSong, waveSource, sound);
+                audioWaveforms.set(waveSource, cache);
+            }
+            cache.pump();
+            if (cache.ready) {
+                nextKey = waveSource;
+                setWaveStatus(cache.envelope.maxPeak > 0
+                    ? "Waveform ready / " + waveSource : "Waveform ready / silent track");
+            } else if (cache.error != "") setWaveStatus(cache.error.length <= 45 ? cache.error : "Waveform unavailable - Reload Audio", true);
+            else setWaveStatus("Analysing " + waveSource + " " + cache.progress() + "%");
+        }
+        if (nextKey != waveRenderKey) {
+            waveRenderKey = nextKey;
+            clearWaveTiles();
+        }
+    }
 
-		if (addToSection == 0) {
-			curRenderedEvents.add(event);
-		} else {
-			event.alpha = 0.75;
-			ignoreRenderShit.add(event);
-		}
-	}
+    function makeWaveTile(step:Int, length:Int):FlxSprite {
+        // Draw at real screen pixel resolution, rather than stretching 12 rows
+        // per beat. Each row represents a genuine time interval in the chart.
+        var rows = Std.int(Math.max(1, Math.round(length * pixelsPerStep())));
+        var w = GRID_SIZE * 8;
+        var wave = new FlxSprite(0, step * pixelsPerStep()).makeGraphic(w, rows, 0x00000000, true);
+        var cache = audioWaveforms.get(waveRenderKey);
+        if (cache == null || !cache.ready) return wave;
+        var envelope = cache.envelope;
+        var first = timing.timeAt(step);
+        var last = timing.timeAt(step + length);
+        var dt = (last - first) / rows;
+        var cx = w / 2;
+        var half = w * 0.43;
+        // Two layers: true peak silhouette and RMS energy give vocals detail
+        // without turning loud passages into a solid full-width rectangle.
+        var peakColor:Int = waveSource == "Inst" ? 0x995F9FE6 : 0x9953BDCF;
+        var rmsColor:Int = waveSource == "Inst" ? 0xDDA8C9FF : 0xDDA2E9DE;
+        var rect = new openfl.geom.Rectangle();
+        var bitmap = wave.pixels;
+        bitmap.lock();
+        for (row in 0...rows) {
+            var start = first + row * dt;
+            if (start >= envelope.durationMs) break;
+            var amplitude = envelope.range(start, start + dt);
+            var peak = Math.min(half, amplitude.peak * half);
+            var rms = Math.min(peak, amplitude.rms * half * 1.4);
+            var peakW = Std.int(Math.max(1, Math.round(peak * 2)));
+            rect.setTo(Math.round(cx - peakW / 2), row, peakW, 1);
+            bitmap.fillRect(rect, peakColor);
+            if (rms > 0) {
+                var rmsW = Std.int(Math.max(1, Math.round(rms * 2)));
+                rect.setTo(Math.round(cx - rmsW / 2), row, rmsW, 1);
+                bitmap.fillRect(rect, rmsColor);
+            }
+        }
+        bitmap.unlock();
+        wave.alpha = 0.82;
+        wave.dirty = true;
+        return wave;
+    }
 
-	private function addSection(lengthInSteps:Int = 16):Void
-	{
-		var sec:SwagSection = {
-			lengthInSteps: lengthInSteps,
-			bpm: _song.bpm,
-			changeBPM: false,
-			mustHitSection: true,
-			sectionNotes: [],
-			typeOfSection: 0,
-			altAnim: false
-		};
+    private function addSection(lengthInSteps:Int = 16):Void {
+        var sec:SwagSection = {
+            lengthInSteps: lengthInSteps,
+            bpm: _song.bpm,
+            changeBPM: false,
+            mustHitSection: true,
+            sectionNotes: [],
+            typeOfSection: 0,
+            altAnim: false
+        };
+        _song.notes.push(sec);
+    }
 
-		_song.notes.push(sec);
-	}
+    function clearSelection():Void {
+        selectionNotes = [];
+        selectionEvents = [];
+        curSelectedNote = null;
+        curSelectedEvents = [];
+        curEditingEventIndex = 0;
+        holdEditSession = false;
+    }
 
-	function selectNote(note:Note):Void
-	{
-		var swagNum:Int = 0;
+    function selectNote(note:FlxSprite):Void {
+        var data = noteSources.get(note);
+        if (data == null) return;
+        if (!FlxG.keys.pressed.CONTROL) clearSelection();
+        if (!selectionNotes.contains(data)) selectionNotes.push(data);
+        else if (FlxG.keys.pressed.CONTROL) selectionNotes.remove(data);
+        curSelectedNote = selectionNotes.length == 0 ? null : selectionNotes[selectionNotes.length - 1];
+        UI_box.selected_tab_id = "Note";
+        updateGrid();
+        updateNoteUI();
+    }
 
-		for (i in _song.notes[curSection].sectionNotes)
-		{
-			if (i.strumTime == note.strumTime && i.noteData % 4 == note.noteData)
-			{
-				curSelectedNote = _song.notes[curSection].sectionNotes[swagNum];
-			}
+    function selectAll():Void {
+        clearSelection();
+        for (note in _song.notes[curSection].sectionNotes) selectionNotes.push(cast note);
+        for (ev in _song.events) if (ev.strumtime >= timing.start(curSection) && ev.strumtime < timing.end(curSection)) selectionEvents.push(ev);
+        if (selectionNotes.length > 0) curSelectedNote = selectionNotes[0];
+        updateGrid();
+        updateNoteUI();
+        showStatus("Current section selected");
+    }
 
-			swagNum += 1;
-		}
+    function targetNotes():Array<Array<Dynamic>> {
+        if (selectionNotes.length > 0 || selectionEvents.length > 0) return selectionNotes.copy();
+        var result:Array<Array<Dynamic>> = [];
+        for (note in _song.notes[curSection].sectionNotes) result.push(cast note);
+        return result;
+    }
 
-		updateGrid();
-		updateNoteUI();
-	}
+    function targetEvents():Array<ChartEvent> {
+        if (selectionNotes.length > 0 || selectionEvents.length > 0) return selectionEvents.copy();
+        return _song.events.filter(function(e) return e.strumtime >= timing.start(curSection) && e.strumtime < timing.end(curSection));
+    }
 
-    function deleteNote(note:Note):Void
-    {
+    function removeNoteData(note:Array<Dynamic>):Void {
+        for (sec in _song.notes) if (sec.sectionNotes.remove(note)) return;
+    }
+
+    function deleteNote(note:FlxSprite):Void {
+        var data = noteSources.get(note);
+        if (data == null) return;
         recordUndoState();
-        var col:Int = Math.floor(note.x / GRID_SIZE);
-        for (songNote in _song.notes[curSection].sectionNotes)
-        {
-            if (Math.abs(songNote[0] - note.strumTime) < 2 && songNote[1] == col)
-            {
-                _song.notes[curSection].sectionNotes.remove(songNote);
-                break;
-            }
-        }
+        removeNoteData(data);
         updateGrid();
     }
 
-	function clearSection():Void
-	{
-		recordUndoState();
-		_song.notes[curSection].sectionNotes = [];
+    function deleteSelection():Void {
+        if (selectionNotes.length == 0 && selectionEvents.length == 0) return;
+        recordUndoState();
+        for (note in selectionNotes) removeNoteData(note);
+        for (ev in selectionEvents) _song.events.remove(ev);
+        clearSelection();
+        updateGrid();
+        showStatus("Selection deleted");
+    }
 
-		updateGrid();
-	}
+    function clearSection():Void {
+        if (_song.notes[curSection].sectionNotes.length == 0) return;
+        recordUndoState();
+        _song.notes[curSection].sectionNotes = [];
+        updateGrid();
+    }
 
-	function clearSong():Void
-	{
-		recordUndoState();
-		for (daSection in 0..._song.notes.length)
-		{
-			_song.notes[daSection].sectionNotes = [];
-		}
+    function clearSong():Void {
+        recordUndoState();
+        for (sec in _song.notes) sec.sectionNotes = [];
+        clearSelection();
+        updateGrid();
+        showStatus("All notes cleared - Ctrl+Z to undo");
+    }
 
-		updateGrid();
-	}
+    function noteExists(time:Float, lane:Int):Bool {
+        var sec = timing.sectionAt(time);
+        for (n in _song.notes[sec].sectionNotes)
+            if (Std.int(n[1]) == lane && Math.abs(n[0] - time) < 0.5) return true;
+        return false;
+    }
 
-	private function addNote():Void
-	{
-		recordUndoState();
-		var noteStrum:Float = getStrumTime(dummyArrow.y) + sectionStartTime();
-		var noteData:Int = Math.floor(FlxG.mouse.x / GRID_SIZE);
-		var noteSus:Float = 0;
-		var noteType:String = inputNoteType.text;
+    function snappedPlayhead():Float {
+        return FlxMath.bound(timing.snap(FlxG.sound.music.time, gridSnap), 0, audioLimit());
+    }
 
-		_song.notes[curSection].sectionNotes.push([noteStrum, noteData, noteSus, noteType]);
+    function insertNote(time:Float, lane:Int, sustain:Float, type:String):Array<Dynamic> {
+        if (time < 0 || time > audioLimit() || lane < 0 || lane >= 8) return null;
+        ensureSections(time);
+        if (noteExists(time, lane)) return null;
+        var data:Array<Dynamic> = [time, lane, Math.max(0, sustain), type];
+        _song.notes[timing.sectionAt(time)].sectionNotes.push(data);
+        return data;
+    }
 
-		curSelectedNote = _song.notes[curSection].sectionNotes[_song.notes[curSection].sectionNotes.length - 1];
+    private function addNote():Void {
+        var time = hoverTime;
+        var lane = hoverLane;
+        if (time > audioLimit() || noteExists(time, lane)) return;
+        recordUndoState();
+        clearSelection();
+        var data = insertNote(time, lane, brushSustain, inputNoteType.text);
+        if (data != null) {
+            curSelectedNote = data;
+            selectionNotes.push(data);
+        }
+        if (FlxG.keys.pressed.CONTROL) {
+            var mirror = insertNote(time, (lane + 4) % 8, brushSustain, inputNoteType.text);
+            if (mirror != null) selectionNotes.push(mirror);
+        }
+        updateGrid();
+        updateNoteUI();
+    }
 
-		if (FlxG.keys.pressed.CONTROL)
-		{
-			_song.notes[curSection].sectionNotes.push([noteStrum, (noteData + 4) % 8, noteSus, noteType]);
-		}
-
-		updateGrid();
-		updateNoteUI();
-
-		autosaveSong();
-	}
+    function recordKeyboard():Void {
+        var keys = FlxG.keys.justPressed;
+        var pressed = [keys.ONE, keys.TWO, keys.THREE, keys.FOUR, keys.FIVE, keys.SIX, keys.SEVEN, keys.EIGHT];
+        var time = FlxG.keys.pressed.ALT ? FlxG.sound.music.time : snappedPlayhead();
+        var recorded = false;
+        for (lane in 0...pressed.length) {
+            if (!pressed[lane]) continue;
+            ensureSections(time);
+            if (noteExists(time, lane)) continue;
+            if (!recorded) {
+                recordUndoState();
+                clearSelection();
+                recorded = true;
+            }
+            var data = insertNote(time, lane, brushSustain, inputNoteType.text);
+            if (data != null) {
+                selectionNotes.push(data);
+                curSelectedNote = data;
+            }
+        }
+        if (recorded) {
+            updateGrid();
+            updateNoteUI();
+        }
+    }
 
     private function addEvent():Void {
+        var time = hoverTime;
+        if (time > audioLimit()) return;
         recordUndoState();
-        if (_song.events == null) _song.events = [];
-
-        var noteStrum = getStrumTime(dummyArrow.y) + sectionStartTime();
-
+        clearSelection();
         var newEvent:ChartEvent = {
-            strumtime: noteStrum,
+            strumtime: time,
             event: eventDropDown.selectedLabel,
             variable1: eventVar1.text,
             variable2: eventVar2.text
         };
-
         _song.events.push(newEvent);
-        _song.events.sort(function(a, b) return Reflect.compare(a.strumtime, b.strumtime));
-
+        sortEvents();
+        selectionEvents.push(newEvent);
+        curSelectedEvents = [newEvent];
+        curEditingEventIndex = 0;
         updateGrid();
-        autosaveSong();
+        loadCurEvent();
     }
 
     function deleteEvent(event:Event):Void {
         recordUndoState();
-        if (_song.events != null) {
-            _song.events.remove(event.thisEvent);
-        }
+        _song.events.remove(event.thisEvent);
         updateGrid();
     }
 
-	function getStrumTime(yPos:Float):Float
-	{
-		return FlxMath.remapToRange(yPos, gridBG.y, gridBG.y + gridBG.height, 0, 16 * Conductor.stepCrochet);
-	}
+    function sortEvents():Void {
+        _song.events.sort(function(a,b) return Reflect.compare(a.strumtime, b.strumtime));
+    }
 
-	function getYfromStrum(strumTime:Float, ?grid:FlxSprite):Float
-	{
-		if (grid == null)
-			grid = gridBG;
+    function readHoldInput():Float {
+        if (sustainInput == null) return Math.NaN;
+        var value = StringTools.trim(sustainInput.text);
+        value = StringTools.replace(value, ",", ".");
+        var numeric = ~/^[0-9]+(\.[0-9]*)?$/;
+        if (!numeric.match(value)) return Math.NaN;
+        return Std.parseFloat(value);
+    }
 
-		return FlxMath.remapToRange(strumTime, 0, 16 * Conductor.stepCrochet, grid.y, grid.y + grid.height);
-	}
+    function setHoldValue(value:Float, live:Bool = false):Void {
+        if (!Math.isFinite(value)) return;
+        value = Math.max(0, Math.min(60000, value));
+        if (selectionNotes.length == 0) {
+            brushSustain = value;
+            updateHoldInfo();
+            if (!live) syncHoldInput();
+            return;
+        }
+        var changed = false;
+        for (note in selectionNotes) if (Math.abs(holdLength(note) - value) > 0.00001) {
+            changed = true;
+            break;
+        }
+        if (changed) {
+            if (!live || !holdEditSession) recordUndoState();
+            else scheduleAutosave();
+            holdEditSession = live;
+            for (note in selectionNotes) note[2] = value;
+            updateGrid();
+        }
+        if (!live) {
+            holdEditSession = false;
+            syncHoldInput();
+            showStatus("Hold: " + holdText(value) + " ms (" + selectionNotes.length + " notes)");
+        } else updateHoldInfo();
+    }
 
-	/*
-		function calculateSectionLengths(?sec:SwagSection):Int
-		{
-			var daLength:Int = 0;
+    function stepHoldLength(start:Float, length:Float, direction:Float):Float {
+        var startStep = timing.stepAt(start);
+        var endStep = Math.max(startStep, timing.stepAt(start + length) + direction * 16.0 / gridSnap);
+        return Math.max(0, Math.min(60000, timing.timeAt(endStep) - start));
+    }
 
-			for (i in _song.notes)
-			{
-				var swagLength = i.lengthInSteps;
+    function changeNoteSustain(direction:Float):Void {
+        if (selectionNotes.length == 0) {
+            setHoldValue(stepHoldLength(snappedPlayhead(), brushSustain, direction));
+            return;
+        }
+        recordUndoState();
+        for (note in selectionNotes) {
+            note[2] = stepHoldLength(note[0], holdLength(note), direction);
+        }
+        holdEditSession = false;
+        updateGrid();
+        updateNoteUI();
+        showStatus("Hold length updated");
+    }
 
-				if (i.typeOfSection == Section.COPYCAT)
-					swagLength * 2;
+    function applyNoteProperties(sustain:Bool):Void {
+        if (sustain) {
+            var value = readHoldInput();
+            if (!Math.isFinite(value)) {
+                showStatus("Enter a valid sustain length in milliseconds");
+                return;
+            }
+            setHoldValue(value);
+            return;
+        }
+        if (selectionNotes.length == 0) {
+            showStatus("Select notes first");
+            return;
+        }
+        recordUndoState();
+        for (note in selectionNotes) note[3] = inputNoteType.text;
+        updateGrid();
+        showStatus("Note properties applied");
+    }
 
-				daLength += swagLength;
+    function copySelection():Void {
+        copyBuffer = [];
+        copyBufferEvents = [];
+        for (note in selectionNotes) copyBuffer.push(note.copy());
+        for (ev in selectionEvents) copyBufferEvents.push([ev.strumtime, ev.event, ev.variable1, ev.variable2]);
+        showStatus("Copied " + copyBuffer.length + " notes / " + copyBufferEvents.length + " events");
+    }
 
-				if (sec != null && sec == i)
-				{
-				    Logger.log('swag loop??');
-					break;
-				}
-			}
+    function pasteSelection(anchor:Float):Void {
+        if (copyBuffer.length == 0 && copyBufferEvents.length == 0) return;
+        var first:Float = Math.POSITIVE_INFINITY;
+        for (note in copyBuffer) first = Math.min(first, note[0]);
+        for (ev in copyBufferEvents) first = Math.min(first, ev[0]);
+        // Keep relative timing in milliseconds, including any off-grid notes.
+        recordUndoState();
+        clearSelection();
+        for (source in copyBuffer) {
+            var copy = source.copy();
+            var time:Float = anchor + source[0] - first;
+            if (time < 0 || time > audioLimit()) continue;
+            ensureSections(time);
+            if (noteExists(time, Std.int(copy[1]))) continue;
+            copy[0] = time;
+            _song.notes[timing.sectionAt(time)].sectionNotes.push(copy);
+            selectionNotes.push(copy);
+        }
+        for (ev in copyBufferEvents) {
+            var time:Float = anchor + ev[0] - first;
+            if (time < 0 || time > audioLimit()) continue;
+            ensureSections(time);
+            var copy:ChartEvent = {strumtime: time, event: ev[1], variable1: ev[2], variable2: ev[3]};
+            _song.events.push(copy);
+            selectionEvents.push(copy);
+        }
+        sortEvents();
+        if (selectionNotes.length > 0) curSelectedNote = selectionNotes[0];
+        updateGrid();
+        updateNoteUI();
+        showStatus("Pasted " + selectionNotes.length + " notes / " + selectionEvents.length + " events");
+    }
 
-			return daLength;
-	}*/
+    function duplicateSelection():Void {
+        var notes = targetNotes();
+        var events = targetEvents();
+        if (notes.length == 0 && events.length == 0) return;
+        clearSelection();
+        selectionNotes = notes;
+        selectionEvents = events;
+        var latest:Float = 0;
+        for (n in notes) latest = Math.max(latest, n[0]);
+        for (ev in events) latest = Math.max(latest, ev.strumtime);
+        copySelection();
+        var anchor = timing.timeAt(timing.stepAt(latest) + 16.0 / gridSnap);
+        pasteSelection(anchor);
+    }
+
+    function mirrorNotes():Void {
+        var notes = targetNotes();
+        if (notes.length == 0) return;
+        recordUndoState();
+        for (note in notes) {
+            var lane = Std.int(note[1]);
+            if (lane >= 0 && lane < 8) note[1] = Std.int(lane / 4) * 4 + 3 - lane % 4;
+        }
+        updateGrid();
+        showStatus("Mirrored lanes");
+    }
+
+    function swapNotes():Void {
+        var notes = targetNotes();
+        if (notes.length == 0) return;
+        recordUndoState();
+        for (note in notes) {
+            var lane = Std.int(note[1]);
+            if (lane >= 0 && lane < 8) note[1] = (lane + 4) % 8;
+        }
+        updateGrid();
+        showStatus("Swapped sides");
+    }
+
+    function deduplicate():Void {
+        var notes = targetNotes();
+        if (notes.length < 2) return;
+        var unique:Map<String, Array<Dynamic>> = new Map();
+        var removed = 0;
+        for (note in notes) {
+            // Only exact duplicates, not distinct note types or hold lengths.
+            var key = Json.stringify(note);
+            if (unique.exists(key)) {
+                if (removed == 0) recordUndoState();
+                removeNoteData(note);
+                removed++;
+            } else unique.set(key, note);
+        }
+        updateGrid();
+        showStatus("Removed " + removed + " duplicate notes");
+    }
+
+    function moveNoteTime(note:Array<Dynamic>, newTime:Float):Void {
+        var time = FlxMath.bound(newTime, 0, audioLimit());
+        removeNoteData(note);
+        ensureSections(time);
+        note[0] = time;
+        _song.notes[timing.sectionAt(time)].sectionNotes.push(note);
+    }
+
+    function quantize():Void {
+        var notes = targetNotes();
+        var events = targetEvents();
+        if (notes.length == 0 && events.length == 0) return;
+        recordUndoState();
+        for (note in notes) moveNoteTime(note, timing.snap(note[0], gridSnap));
+        for (ev in events) {
+            ev.strumtime = FlxMath.bound(timing.snap(ev.strumtime, gridSnap), 0, audioLimit());
+            ensureSections(ev.strumtime);
+        }
+        sortEvents();
+        updateGrid();
+        showStatus("Quantized to 1/" + gridSnap);
+    }
+
+    function shiftTime(ms:Float):Void {
+        var notes = targetNotes();
+        var events = targetEvents();
+        if (ms == 0 || (notes.length == 0 && events.length == 0)) return;
+        var earliest = Math.POSITIVE_INFINITY;
+        var latest:Float = 0;
+        for (note in notes) { earliest = Math.min(earliest, note[0]); latest = Math.max(latest, note[0]); }
+        for (ev in events) { earliest = Math.min(earliest, ev.strumtime); latest = Math.max(latest, ev.strumtime); }
+        if (latest > audioLimit() && ms > 0) { showStatus("Selection is beyond the audio"); return; }
+        var delta = FlxMath.bound(ms, -earliest, audioLimit() - latest);
+        recordUndoState();
+        for (note in notes) moveNoteTime(note, note[0] + delta);
+        for (ev in events) {
+            ev.strumtime += delta;
+            ensureSections(ev.strumtime);
+        }
+        sortEvents();
+        updateGrid();
+        showStatus("Shifted " + FlxMath.roundDecimal(delta, 2) + " ms");
+    }
+
+    function moveSelection(vertical:Int, horizontal:Int):Void {
+        if (selectionNotes.length == 0 && (selectionEvents.length == 0 || vertical == 0)) return;
+        var notes = selectionNotes.copy();
+        var events = selectionEvents.copy();
+        recordUndoState();
+        for (note in notes) {
+            if (vertical != 0) moveNoteTime(note, timing.timeAt(timing.stepAt(note[0]) + vertical * 16.0 / gridSnap));
+            if (horizontal != 0) {
+                var lane = Std.int(note[1]);
+                if (lane >= 0 && lane < 8) note[1] = (lane + horizontal + 8) % 8;
+            }
+        }
+        if (vertical != 0) {
+            for (ev in events) {
+                ev.strumtime = FlxMath.bound(timing.timeAt(timing.stepAt(ev.strumtime) + vertical * 16.0 / gridSnap), 0, audioLimit());
+                ensureSections(ev.strumtime);
+            }
+            sortEvents();
+            var time:Float = notes.length > 0 ? notes[0][0] : events[0].strumtime;
+            if (timing.sectionAt(time) != curSection) seek(time);
+        }
+        updateGrid();
+        updateNoteUI();
+    }
+
+    function launchPlayState():Void {
+        if (subState != null || FlxG.sound.music == null) return;
+        lastSection = curSection;
+        if (autosaveEnabled && autosaveDelay >= 0) autosaveSong();
+        autosaveDelay = -1;
+        PlayState.SONG = _song;
+        FlxG.sound.music.onComplete = null;
+        FlxG.sound.music.stop();
+        if (vocals != null) vocals.stop();
+        FlxG.switchState(new PlayState());
+    }
+
+    function playtest():Void {
+        if (subState != null || FlxG.sound.music == null) return;
+        togglePlayback(false);
+        var start = FlxG.sound.music.time;
+        var fields:Array<FlxInputText> = [typingShit, stageInput, gfInput, inputNoteType, sustainInput, eventVar1, eventVar2];
+        for (field in fields)
+            if (field != null) field.hasFocus = false;
+        var oldUpdate = persistentUpdate;
+        var oldDraw = persistentDraw;
+        persistentUpdate = false;
+        // The preview is opaque: don't draw the whole editor a second time underneath it.
+        persistentDraw = false;
+        openSubState(new ChartPreviewSubState(_song, vocals, start, function(position:Float) {
+            persistentUpdate = oldUpdate;
+            persistentDraw = oldDraw;
+            seek(position);
+            lastSection = curSection;
+            showStatus("Preview finished - playback paused");
+        }));
+    }
+
 	private var daSpacing:Float = 0.3;
 
 	function getNotes():Array<Dynamic>
@@ -2093,14 +2621,30 @@ class ChartingEditorState extends MusicBeatState
 
 	function loadJson(song:String):Void
 	{
-		PlayState.SONG = Song.loadFromJson(song.toLowerCase(), song.toLowerCase());
-		FlxG.resetState();
+        try {
+            var loaded = Song.loadFromJson(song.toLowerCase(), song.toLowerCase());
+            if (autosaveEnabled && autosaveDelay >= 0) autosaveSong();
+            autosaveDelay = -1;
+            PlayState.SONG = loaded;
+            FlxG.resetState();
+        } catch (e:Dynamic) {
+            showStatus("Could not reload chart");
+        }
 	}
 
 	function loadAutosave():Void
 	{
-		PlayState.SONG = Song.parseJSONshit(FlxG.save.data.autosave);
-		FlxG.resetState();
+		if (FlxG.save.data.autosave == null) {
+            showStatus("No autosave found");
+            return;
+        }
+        try {
+            PlayState.SONG = Song.parseJSONshit(FlxG.save.data.autosave);
+            autosaveDelay = -1;
+            FlxG.resetState();
+        } catch (e:Dynamic) {
+            showStatus("Invalid autosave");
+        }
 	}
 
 	function autosaveSong():Void
@@ -2113,6 +2657,11 @@ class ChartingEditorState extends MusicBeatState
 
 	private function saveLevel()
 	{
+        if (_file != null) return;
+        if (_song.song == null || _song.song.trim() == "") {
+            showStatus("Enter a song name first");
+            return;
+        }
 		var json = {
 			"song": _song
 		};
@@ -2136,6 +2685,7 @@ class ChartingEditorState extends MusicBeatState
 		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
 		_file = null;
 		FlxG.log.notice("Successfully saved LEVEL DATA.");
+        showStatus("Chart saved");
 	}
 
 	/**
@@ -2159,5 +2709,27 @@ class ChartingEditorState extends MusicBeatState
 		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
 		_file = null;
 		FlxG.log.error("Problem saving Level data");
+        showStatus("Could not save chart");
 	}
+    override public function destroy():Void {
+        if (subState != null && Std.isOfType(subState, ChartPreviewSubState)) {
+            var preview:ChartPreviewSubState = cast subState;
+            preview.stopAudio();
+        }
+        if (autosaveDelay >= 0 && autosaveEnabled) autosaveSong();
+        resetAudioWaveforms();
+        if (FlxG.sound.music != null) {
+            FlxG.sound.music.onComplete = null;
+        }
+        if (vocals != null) {
+            vocals.stop();
+            FlxG.sound.list.remove(vocals, true);
+            vocals.destroy();
+            vocals = null;
+        }
+        // Flixel destroys visible members; cached template sprites are not group members.
+        clearGridTextures();
+        noteArt.destroy();
+        super.destroy();
+    }
 }
