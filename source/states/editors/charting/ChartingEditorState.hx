@@ -2582,10 +2582,11 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         if (autosaveEnabled && autosaveDelay >= 0) autosaveSong();
         autosaveDelay = -1;
         PlayState.SONG = _song;
+        var testLength = FlxG.sound.music.length;
         FlxG.sound.music.onComplete = null;
         FlxG.sound.music.stop();
         if (vocals != null) vocals.stop();
-        system.StateTransition.switchTo(new PlayState());
+        system.StateTransition.switchTo(new PlayState(true, -1, testLength));
     }
 
     function playtest():Void {

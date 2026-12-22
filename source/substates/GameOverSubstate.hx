@@ -121,7 +121,9 @@ class GameOverSubstate extends MusicBeatSubstate
 			PlayState.seenCutscene = false;
 			FlxG.sound.music.stop();
 
-			if (PlayState.isStoryMode)
+            if (PlayState.instance != null && PlayState.instance.chartTestMode)
+                PlayState.instance.returnToChartEditor();
+			else if (PlayState.isStoryMode)
 				FlxG.switchState(new StoryMenuState());
 			else
 				FlxG.switchState(new FreeplayState());
@@ -213,7 +215,9 @@ class GameOverSubstate extends MusicBeatSubstate
 			{
 				FlxG.camera.fade(FlxColor.BLACK, 2, false, function()
 				{
-					LoadingState.loadAndSwitchState(new PlayState(), false, true);
+					var game = PlayState.instance;
+                    var next = game != null && game.chartTestMode ? game.newChartTest() : new PlayState();
+                    LoadingState.loadAndSwitchState(next, false, true);
 				});
 			});
 		}

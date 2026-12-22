@@ -67,6 +67,62 @@ class PlayState extends MusicBeatState
 	public static var storyPlaylist:Array<String> = [];
 	public static var deathCounter:Int = 0;
 
+    // Per-instance test session: normal Freeplay/Story construction never inherits it.
+    public var chartTestMode(default, null):Bool = false;
+    // Keep the origin of this attempt separate from the pause-menu mode.
+    // Turning the mode off cannot make a partially seeked chart score valid.
+    private var startedInChartEditor:Bool = false;
+    public var chartTestLength(default, null):Float = 0;
+    private var chartSeekStart:Float = -1;
+    private var chartSeekAudioPending:Bool = false;
+    private var chartSeekAudioTarget:Float = 0;
+    private var chartSeekAudioWait:Float = 0;
+    private var chartSeekAudioRetried:Bool = false;
+
+    public function new(chartTestMode:Bool = false, seekTime:Float = -1, testLength:Float = 0) {
+        super();
+        this.chartTestMode = chartTestMode;
+        startedInChartEditor = chartTestMode;
+        chartTestLength = Math.max(0, testLength);
+        chartSeekStart = chartTestMode && seekTime >= 0 ? Math.max(0, Math.min(seekTime, Math.max(0, testLength - 1))) : -1;
+    }
+
+    public function newChartTest(seekTime:Float = -1):PlayState {
+        return new PlayState(true, seekTime, chartTestLength);
+    }
+
+    /** Leave editor testing without rebuilding the scene or changing the playhead.
+        Only the pause/exit rules change; this attempt keeps its safe audio clock. */
+    public function disableChartMode():Bool {
+        if (!chartTestMode || !paused || leavingForSong || chartSeekStart >= 0 || chartSeekAudioPending)
+            return false;
+
+        chartTestMode = false;
+        isStoryMode = false;
+
+        Logger.log("Chart mode disabled at " + Conductor.songPosition + " ms");
+        return true;
+    }
+
+    public function stopChartTestAudio():Void {
+        if (!chartTestMode) return;
+        chartSeekAudioPending = false;
+        if (FlxG.sound.music != null) {
+            FlxG.sound.music.onComplete = null;
+            FlxG.sound.music.stop();
+        }
+        if (vocals != null) vocals.stop();
+    }
+
+    public function returnToChartEditor():Void {
+        if (!chartTestMode) return;
+        deathCounter = 0;
+        seenCutscene = false;
+        leavingForSong = true;
+        stopChartTestAudio();
+        system.StateTransition.switchTo(new states.editors.charting.ChartingEditorState());
+    }
+
 	var halloweenLevel:Bool = false;
 
 	public var vocals:FlxSound;
@@ -255,9 +311,16 @@ class PlayState extends MusicBeatState
 	override public function create()
 	{
 		instance = this;
+        if (chartTestMode) {
+            isStoryMode = false;
+            startOnTime = 0;
+            if (chartSeekStart >= 0) Logger.log("Chart seek: creating PlayState at " + chartSeekStart + " ms");
+        }
 
-		if (FlxG.sound.music != null)
+		if (FlxG.sound.music != null) {
+            if (chartTestMode) FlxG.sound.music.onComplete = null;
 			FlxG.sound.music.stop();
+        }
 
         songEvents = [];
         if (SONG.events != null) {
@@ -289,6 +352,10 @@ class PlayState extends MusicBeatState
 
 		Conductor.mapBPMChanges(SONG);
 		Conductor.changeBPM(SONG.bpm);
+        if (chartTestMode) {
+            Conductor.songPosition = -Conductor.crochet * 5;
+            Conductor.lastSongPos = Conductor.songPosition;
+        }
 
 		foreground = new FlxTypedGroup<FlxSprite>();
 		foregroundSprites = new FlxTypedGroup<BGSprite>();
@@ -1232,7 +1299,10 @@ class PlayState extends MusicBeatState
 		doof.scrollFactor.set();
 		doof.finishThing = startCountdown;
 
-		Conductor.songPosition = -5000 / Conductor.songPosition;
+        if (chartTestMode)
+            Conductor.songPosition = -Conductor.crochet * 5;
+        else
+            Conductor.songPosition = -5000 / Conductor.songPosition;
 
 		strumLine = new FlxSprite(0, 50).makeGraphic(FlxG.width, 10);
 		if (Config.downScroll)
@@ -1297,6 +1367,10 @@ class PlayState extends MusicBeatState
 		iconP2 = new HealthIcon(dad.healthIcon, false);
 		iconP2.y = healthBar.y - (iconP2.height / 2);
 		add(iconP2);
+
+        // A newly constructed FlxBar has not yet read its bound health field.
+        // Set the value and position both icons before the first rendered frame.
+        syncHealthHud(true);
 
 		scoreTxt = new FlxText(0, healthBarBG.y + 30, FlxG.width, "", 20);
 		scoreTxt.setFormat(Paths.font("vcr.ttf"), 20, FlxColor.WHITE, CENTER, OUTLINE, 0xFF000000);
@@ -1434,6 +1508,11 @@ class PlayState extends MusicBeatState
 		#if sys
 		callOnScripts("createPost", []);
 		#end
+        if (chartTestMode && chartSeekStart >= 0) {
+            // createPost may have changed health or replaced the icons.
+            syncHealthHud(true);
+            Logger.log("Chart seek: PlayState created; waiting for transition");
+        }
 	}
 
 	#if sys
@@ -1842,7 +1921,7 @@ class PlayState extends MusicBeatState
 		if (startedCountdown || countdownPrepared) return;
 		countdownPrepared = true;
 
-		if (skipCountdown || startOnTime > 0) skipArrowStartTween = true;
+		if (skipCountdown || startOnTime > 0 || (chartTestMode && chartSeekStart >= 0)) skipArrowStartTween = true;
 
 		inCutscene = false;
 		camHUD.visible = true;
@@ -1872,6 +1951,12 @@ class PlayState extends MusicBeatState
 			Conductor.songPosition = -Conductor.crochet * 5;
 		else
 			Conductor.songPosition -= Conductor.crochet * 5;
+
+        // Start on the first update after createPost and the transition, not in create().
+        if (chartTestMode && chartSeekStart >= 0) {
+            Conductor.songPosition = 0;
+            return;
+        }
 
 		var swagCounter:Int = 0;
 
@@ -2107,25 +2192,129 @@ class PlayState extends MusicBeatState
 	var lastReportedPlayheadPosition:Int = 0;
 	var songTime:Float = 0;
 
+    /** Position the freshly rebuilt test state before allowing the audio clock to run. */
+    private function prepareChartSeek(time:Float):Float {
+        var target = Math.max(0, Math.min(time, Math.max(0, FlxG.sound.music.length - 1)));
+        FlxG.sound.music.onComplete = null;
+        FlxG.sound.music.stop();
+        if (vocals != null) vocals.stop();
+        // Keep the game clock at target while restoring scripts. Start a fresh
+        // channel at that position afterwards; do not seek a paused channel.
+        Conductor.songPosition = target;
+        Conductor.lastSongPos = target;
+        songTime = target;
+        previousFrameTime = FlxG.game.ticks;
+        lastReportedPlayheadPosition = Std.int(target);
+
+        var timeline = new states.editors.charting.ChartTimeline(SONG.bpm, SONG.notes);
+        curSection = timeline.sectionAt(target);
+        curStep = Math.floor(timeline.stepAt(target));
+        curBeat = Math.floor(curStep / 4);
+        Conductor.changeBPM(15000.0 / timeline.stepMs(curSection));
+        return target;
+    }
+
+    /** Earlier persistent chart events can be restored; do not replay old shakes,
+        flashes, one-shot animations, or arbitrary script hooks in a burst. */
+    private function restoreChartSeekEvents(target:Float):Void {
+        var sectionBPMTime:Float = 0;
+        for (change in Conductor.bpmChangeMap)
+            if (change.songTime <= target) sectionBPMTime = change.songTime;
+        var first:Int = 0;
+        while (first < songEvents.length && songEvents[first].strumtime < target) {
+            var event = songEvents[first++];
+            switch (event.event.toLowerCase()) {
+                case "change character", "camera follow pos", "set hud alpha":
+                    performEvent(event, true);
+                case "bpm change":
+                    if (event.strumtime >= sectionBPMTime) performEvent(event, true);
+                case "tween hud alpha":
+                    var alpha = Std.parseFloat(event.variable1);
+                    if (!Math.isNaN(alpha)) camHUD.alpha = alpha;
+                default:
+            }
+        }
+        if (first > 0) songEvents.splice(0, first);
+    }
+
+    private function startChartSeekAudio(position:Float):Void {
+        var music = FlxG.sound.music;
+        if (music == null || music.length <= 0) throw "Chart seek: instrumental is not loaded";
+        music.onComplete = null;
+        music.stop();
+        music.volume = 1;
+        music.play(true, position);
+        music.onComplete = endSong;
+        if (vocals != null) {
+            vocals.stop();
+            if (SONG.needsVoices && position < vocals.length) vocals.play(true, position);
+        }
+    }
+
+    /** Do not process notes/events against a backend's temporary zero playhead. */
+    private function waitForChartSeekAudio(elapsed:Float):Bool {
+        var music = FlxG.sound.music;
+        var actual = music == null ? -1.0 : music.time;
+        if (music != null && music.playing && !Math.isNaN(actual)
+            && actual >= chartSeekAudioTarget - 80 && actual <= chartSeekAudioTarget + 1500) {
+            chartSeekAudioPending = false;
+            Conductor.songPosition = Math.max(chartSeekAudioTarget, actual);
+            Conductor.lastSongPos = Conductor.songPosition;
+            songTime = Conductor.songPosition;
+            previousFrameTime = FlxG.game.ticks;
+            lastReportedPlayheadPosition = Std.int(Conductor.songPosition);
+            // ABot accesses the actual SoundChannel, so wait until it exists.
+            if (abot != null) {
+                abot.setAudioSource(music);
+                abot.startVisualizer();
+            }
+            Logger.log("Chart seek: audio ready at " + actual + " ms");
+            return true;
+        }
+
+        chartSeekAudioWait += elapsed;
+        if (chartSeekAudioWait >= 0.6) {
+            if (!chartSeekAudioRetried) {
+                chartSeekAudioRetried = true;
+                chartSeekAudioWait = 0;
+                Logger.log("Warn: chart seek audio not ready; retrying " + chartSeekAudioTarget + " ms");
+                startChartSeekAudio(chartSeekAudioTarget);
+            } else {
+                Logger.log("Error: chart seek audio did not reach " + chartSeekAudioTarget + " ms (actual " + actual + ")");
+                returnToChartEditor();
+            }
+        }
+        return false;
+    }
+
 	function startSong():Void
 	{
+        var seeking = chartTestMode && chartSeekStart >= 0;
+        var seekPosition:Float = 0;
 		startingSong = false;
 
 		previousFrameTime = FlxG.game.ticks;
 		lastReportedPlayheadPosition = 0;
 
+        if (seeking) Logger.log("Chart seek: loading instrumental");
 		if (!paused)
-			FlxG.sound.playMusic(Paths.inst(PlayState.SONG.song), 1, false);
-		FlxG.sound.music.onComplete = endSong;
-		vocals.play();
-
-		abot.setAudioSource(FlxG.sound.music);
-		abot.startVisualizer();
+			FlxG.sound.playMusic(Paths.inst(PlayState.SONG.song), seeking ? 0 : 1, false);
+        if (seeking && (FlxG.sound.music == null || FlxG.sound.music.length <= 0))
+            throw "Chart seek: instrumental is not loaded";
+        if (chartTestMode) chartTestLength = FlxG.sound.music.length;
+        if (seeking) {
+            seekPosition = prepareChartSeek(chartSeekStart);
+        } else {
+            FlxG.sound.music.onComplete = endSong;
+            vocals.play();
+            abot.setAudioSource(FlxG.sound.music);
+            abot.startVisualizer();
+        }
 
 		if (curStage == "phillyStreets")
             FlxTween.tween(rainShader, {uIntensity: rainInensityEnd}, FlxG.sound.music.length / 1000);
 
-		if(startOnTime > 0)
+		if(!seeking && startOnTime > 0)
 		{
 			setSongTime(startOnTime - 500);
 		}
@@ -2141,12 +2330,37 @@ class PlayState extends MusicBeatState
 		songLength = FlxG.sound.music.length;
 
 		// Updating Discord Rich Presence (with Time Left)
-		DiscordClient.changePresence(detailsText, SONG.song + " (" + storyDifficultyText + ")", iconRPC, true, songLength);
+		DiscordClient.changePresence(detailsText, SONG.song + " (" + storyDifficultyText + ")", iconRPC, true, seeking ? Math.max(0, songLength - seekPosition) : songLength);
 		#end
 
 		#if sys
 		callOnScripts('songStart', []);
         #end
+        if (seeking) {
+            Logger.log("Chart seek: restoring events at " + seekPosition + " ms");
+            restoreChartSeekEvents(seekPosition);
+            #if sys
+            setOnScripts("curStep", curStep);
+            setOnScripts("curBeat", curBeat);
+            callOnScripts("chartSeek", [seekPosition, curStep, curBeat]);
+            #end
+            // Restore the HUD immediately after chartSeek/songStart hooks,
+            // not after the first normal gameplay update.
+            syncHealthHud(true);
+            chartSeekStart = -1;
+            Conductor.songPosition = seekPosition;
+            Conductor.lastSongPos = seekPosition;
+            songTime = seekPosition;
+            if (!paused) {
+                chartSeekAudioTarget = seekPosition;
+                chartSeekAudioWait = 0;
+                chartSeekAudioRetried = false;
+                chartSeekAudioPending = true;
+                Logger.log("Chart seek: starting audio at " + seekPosition + " ms");
+                startChartSeekAudio(seekPosition);
+            }
+            previousFrameTime = FlxG.game.ticks;
+        }
 	}
 
 	var debugNum:Int = 0;
@@ -2183,6 +2397,9 @@ class PlayState extends MusicBeatState
 			for (songNotes in section.sectionNotes)
 			{
 				var daStrumTime:Float = songNotes[0];
+                // Skip entire earlier note/hold chains at generation time, so no misses
+                // or dangling sustain parents occur when starting mid-chart.
+                if (chartTestMode && chartSeekStart >= 0 && daStrumTime < chartSeekStart) continue;
 				var daNoteData:Int = Std.int(songNotes[1] % 4);
 				var gottaHitNote:Bool = section.mustHitSection;
 
@@ -2338,7 +2555,7 @@ class PlayState extends MusicBeatState
 				vocals.pause();
 			}
 
-			if (!startTimer.finished)
+			if (startTimer != null && !startTimer.finished)
 				startTimer.active = false;
 		}
 
@@ -2354,7 +2571,7 @@ class PlayState extends MusicBeatState
 				resyncVocals();
 			}
 
-			if (!startTimer.finished)
+			if (startTimer != null && !startTimer.finished)
 				startTimer.active = true;
 
 			FlxTimer.globalManager.forEach(function(tmr:FlxTimer) if(!tmr.finished) tmr.active = true);
@@ -2363,7 +2580,7 @@ class PlayState extends MusicBeatState
 			paused = false;
 
 			#if desktop
-			if (startTimer.finished)
+			if (startTimer == null || startTimer.finished)
 			{
 				DiscordClient.changePresence(detailsText, SONG.song + " (" + storyDifficultyText + ")", iconRPC, true, songLength - Conductor.songPosition);
 			}
@@ -2410,12 +2627,20 @@ class PlayState extends MusicBeatState
 
 	function resyncVocals():Void
 	{
+        if (FlxG.sound.music == null || vocals == null || chartSeekAudioPending) return;
 		vocals.pause();
 
 		FlxG.sound.music.play();
 		Conductor.songPosition = FlxG.sound.music.time;
-		vocals.time = Conductor.songPosition;
-		vocals.play();
+        if (!startedInChartEditor || (SONG.needsVoices && Conductor.songPosition < vocals.length)) {
+            vocals.time = Conductor.songPosition;
+            vocals.play();
+        }
+        if (startedInChartEditor) {
+            songTime = Conductor.songPosition;
+            Conductor.lastSongPos = Conductor.songPosition;
+            previousFrameTime = FlxG.game.ticks;
+        }
 	}
 
 	function calculateRatingPercent():Float {
@@ -2457,6 +2682,28 @@ class PlayState extends MusicBeatState
 	var startedCountdown:Bool = false;
 	var canPause:Bool = true;
 
+    /** Update the visual health and icon layout without ticking gameplay.
+        forceValue is only needed before the normal FlxBar.update has run. */
+    private function syncHealthHud(forceValue:Bool = false):Void {
+        if (healthBar == null) return;
+        if (forceValue) healthBar.value = health;
+
+        var percent:Float = healthBar.percent;
+        var edge:Float = healthBar.x + healthBar.width * (1 - percent / 100);
+        var iconOffset:Int = 26;
+
+        if (iconP1 != null) {
+            iconP1.x = edge - iconOffset;
+            if (iconP1.animation.curAnim != null)
+                iconP1.animation.curAnim.curFrame = percent < 20 ? 1 : 0;
+        }
+        if (iconP2 != null) {
+            iconP2.x = edge - (iconP2.width - iconOffset);
+            if (iconP2.animation.curAnim != null)
+                iconP2.animation.curAnim.curFrame = percent > 80 ? 1 : 0;
+        }
+    }
+
 	override public function update(elapsed:Float)
 	{
 		// SONG already refers to the next story chart during its outgoing fade.
@@ -2466,12 +2713,41 @@ class PlayState extends MusicBeatState
 		}
 		if (countdownWaitingForFade && !system.StateTransition.isBusy())
 			beginCountdownClock();
+        if (chartTestMode && chartSeekStart >= 0 && startingSong) {
+            // Keep the health HUD correct even while the rest of the state
+            // deliberately skips super.update during the incoming fade.
+            syncHealthHud(true);
+            // The outgoing state may have destroyed its audio channel. Nothing
+            // in the gameplay update should run until the new seek has started.
+            if (startedCountdown && !system.StateTransition.isBusy()) {
+                try {
+                    startSong();
+                } catch (error:Dynamic) {
+                    Logger.log("Error: chart seek startup: " + error);
+                    returnToChartEditor();
+                }
+            }
+            return;
+        }
+        if (chartSeekAudioPending) {
+            syncHealthHud(true);
+            try {
+                if (!waitForChartSeekAudio(elapsed)) return;
+            } catch (error:Dynamic) {
+                Logger.log("Error: chart seek audio: " + error);
+                returnToChartEditor();
+                return;
+            }
+        }
+        // Keep the same timing source even if the player disables editor mode.
+        if (startedInChartEditor && !startingSong && !paused && FlxG.sound.music != null && FlxG.sound.music.playing)
+            Conductor.songPosition = FlxG.sound.music.time;
 
 		#if !debug
 		perfectMode = false;
 		#end
 
-        if (!inCutscene && !paused && generatedMusic && FlxG.sound.music.playing) {
+        if (!inCutscene && !paused && generatedMusic && FlxG.sound.music != null && FlxG.sound.music.playing) {
             while (songEvents.length > 0 && Conductor.songPosition >= songEvents[0].strumtime) {
                 var event = songEvents[0];
                 performEvent(event);
@@ -2550,7 +2826,7 @@ class PlayState extends MusicBeatState
 
 		if (!startingSong)
 		{
-			if (FlxG.sound.music.playing)
+			if (FlxG.sound.music != null && FlxG.sound.music.playing)
 			{
 				if (Config.botplay)
 				{
@@ -2602,8 +2878,10 @@ class PlayState extends MusicBeatState
 			#end
 		}
 
+        if (startedInChartEditor && paused) return;
 		if (FlxG.keys.justPressed.SEVEN)
 		{
+            if (chartTestMode) { returnToChartEditor(); return; }
 			FlxG.switchState(new states.editors.charting.ChartingEditorState());
 
 			#if desktop
@@ -2617,25 +2895,12 @@ class PlayState extends MusicBeatState
 		iconP1.scale.set(FlxMath.lerp(iconP1.scale.x, 1, 0.2), FlxMath.lerp(iconP1.scale.y, 1, 0.2));
 		iconP2.scale.set(FlxMath.lerp(iconP2.scale.x, 1, 0.2), FlxMath.lerp(iconP2.scale.y, 1, 0.2));
 
-		var iconOffset:Int = 26;
-
-		iconP1.x = healthBar.x + (healthBar.width * (FlxMath.remapToRange(healthBar.percent, 0, 100, 100, 0) * 0.01) - iconOffset);
-		iconP2.x = healthBar.x + (healthBar.width * (FlxMath.remapToRange(healthBar.percent, 0, 100, 100, 0) * 0.01)) - (iconP2.width - iconOffset);
-
 		if (health > 2)
 			health = 2;
 
-		if (healthBar.percent < 20)
-			iconP1.animation.curAnim.curFrame = 1;
-		else
-			iconP1.animation.curAnim.curFrame = 0;
+        syncHealthHud();
 
-		if (healthBar.percent > 80)
-			iconP2.animation.curAnim.curFrame = 1;
-		else
-			iconP2.animation.curAnim.curFrame = 0;
-
-		if (startedCountdown)
+		if (startedCountdown && (!startedInChartEditor || startingSong))
 		{
 			Conductor.songPosition += FlxG.elapsed * 1000;
 		}
@@ -3086,7 +3351,7 @@ class PlayState extends MusicBeatState
 		#end
 	}
 
-	function performEvent(event:ChartEvent) {
+	function performEvent(event:ChartEvent, restoring:Bool = false) {
 		switch (event.event.toLowerCase()) {
 			case "bpm change":
 				var newBPM = Std.parseFloat(event.variable1);
@@ -3159,7 +3424,7 @@ class PlayState extends MusicBeatState
 				}
 		}
 		#if sys
-		callOnScripts("performEvent", [event]);
+		if (!restoring) callOnScripts("performEvent", [event]);
 		#end
 	}
 
@@ -3189,7 +3454,12 @@ class PlayState extends MusicBeatState
 		inCutscene = false;
 		endingSong = true;
 
-		if (SONG.validScore)
+        // A chart test is not a scored playthrough or a story progression.
+        if (chartTestMode) {
+            returnToChartEditor();
+            return;
+        }
+		if (SONG.validScore && !startedInChartEditor)
 		{
 			#if !switch
 			Highscore.saveScore(SONG.song, songScore, storyDifficultyText);
@@ -4228,6 +4498,11 @@ class PlayState extends MusicBeatState
 		#if sys
 		callOnScripts("destroy", []);
 		#end
+        if (startedInChartEditor) {
+            // The unspawned notes are not members of the state's FlxGroup.
+            for (note in unspawnNotes) if (note != null) note.destroy();
+            unspawnNotes = [];
+        }
         super.destroy();
 	}
 
@@ -4239,7 +4514,9 @@ class PlayState extends MusicBeatState
 		callOnScripts("stepHit", [curStep]);
 		#end
 
-		if (FlxG.sound.music.time > Conductor.songPosition + 20 || FlxG.sound.music.time < Conductor.songPosition - 20)
+		if (!startingSong && !paused && !chartSeekAudioPending && FlxG.sound.music != null
+            && FlxG.sound.music.playing && (FlxG.sound.music.time > Conductor.songPosition + 20
+                || FlxG.sound.music.time < Conductor.songPosition - 20))
 		{
 			resyncVocals();
 		}

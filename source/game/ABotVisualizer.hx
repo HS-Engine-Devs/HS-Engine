@@ -62,8 +62,12 @@ class ABotVisualizer extends FlxTypedSpriteGroup<FlxSprite>
 	}
 
 	public function initAnalyzer(){
-		@:privateAccess
-		analyzer = new SpectralAnalyzer(snd._channel.__source, 7, 0.1, 40);
+        // A stopped/paused FlxSound may not have a live native channel.
+        if (snd == null || !snd.playing) return;
+        @:privateAccess {
+            if (snd._channel == null || snd._channel.__source == null) return;
+            analyzer = new SpectralAnalyzer(snd._channel.__source, 7, 0.1, 40);
+        }
 
 		analyzer.minDb = -65;
 		analyzer.maxDb = -25;
@@ -89,7 +93,7 @@ class ABotVisualizer extends FlxTypedSpriteGroup<FlxSprite>
 
 	override function draw(){
 		if(updateCount >= updateRate){
-			if (analyzer != null) drawFFT();
+			if (analyzer != null && snd != null && snd.playing) drawFFT();
 			updateCount = 0;
 		}
 		super.draw();
