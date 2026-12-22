@@ -52,7 +52,8 @@ class Config {
 		return false;
 	}
 
-	public static function setOptionValue(optionName:String, value:Dynamic):Bool {
+	public static function setOptionValue(optionName:String, value:Dynamic, persist:Bool = true,
+		applyImmediately:Bool = true):Bool {
 		if (optionName == "Scroll Layout") {
 			switch (value) {
 				case "Up":
@@ -76,7 +77,7 @@ class Config {
 			var fieldName:String = optionAliases.get(optionName);
 			if (Reflect.hasField(Config, fieldName)) {
 				Reflect.setField(Config, fieldName, value);
-				if (fieldName == 'fpsCap') {
+				if (fieldName == 'fpsCap' && applyImmediately) {
 					applyFrameRate();
 				}
 				return true;
@@ -86,7 +87,7 @@ class Config {
 		for (option in customOptions) {
 			if (option.name == optionName) {
 				option.value = value;
-				saveCustomOptions();
+				if (persist) saveCustomOptions([optionName]);
 				return true;
 			}
 		}
@@ -95,8 +96,14 @@ class Config {
 	}
 
 	public static function applyFrameRate():Void {
-		FlxG.drawFramerate = fpsCap;
-		FlxG.updateFramerate = fpsCap;
+		// Avoid intermediate draw rates above the update rate when raising the cap.
+		if (fpsCap > FlxG.updateFramerate) {
+			FlxG.updateFramerate = fpsCap;
+			FlxG.drawFramerate = fpsCap;
+		} else {
+			FlxG.drawFramerate = fpsCap;
+			FlxG.updateFramerate = fpsCap;
+		}
 	}
 
 	public static function toggleOption(optionName:String):Dynamic {
@@ -288,35 +295,33 @@ class Config {
 		loadCustomOptions();
     }
 
-	public static function saveCustomOptions() {
+	// Batch by name, updating values in their own JSON without overwriting other mod definitions.
+	public static function saveCustomOptions(?changedNames:Array<String>):Void {
 		#if sys
 		for (modFolder in ModPaths.getModFolders()) {
-			if (modFolder.enabled) {
-				var optionsDirPath:String = ModPaths.modPath(modFolder.folder, 'data/options');
-				if (StringTools.startsWith(optionsDirPath, 'zip://') || !ModPaths.isDirectory(optionsDirPath)) continue;
-
-				for (optionJson in ModPaths.readDirectory(optionsDirPath)) {
-					if (optionJson != null && optionJson.endsWith('.json')) {
-						var optionFilePath:String = optionsDirPath + optionJson;
-						var optionsToSave:Array<{name:String, value:Dynamic, isUnselectable:Bool, type:OptionType, values:Array<String>, min:Float, max:Float, step:Float, description:String}> = [];
-						for (option in customOptions) {
-							optionsToSave.push({
-								name: option.name,
-								value: option.value,
-								isUnselectable: option.isUnselectable,
-								type: option.type == null ? OptionType.BOOL : option.type,
-								values: option.values,
-								min: option.min,
-								max: option.max,
-								step: option.step,
-								description: option.description
-							});
-						}
-						var jsonData:String = haxe.Json.stringify({ options: optionsToSave }, "\t");
-						var file:sys.io.FileOutput = sys.io.File.write(optionFilePath, false);
-						file.writeString(jsonData);
-						file.close();
+			if (!modFolder.enabled) continue;
+			var directory = ModPaths.modPath(modFolder.folder, 'data/options');
+			if (directory == null || directory.startsWith('zip://') || !ModPaths.isDirectory(directory)) continue;
+			for (filename in ModPaths.readDirectory(directory)) {
+				if (filename == null || !filename.endsWith('.json')) continue;
+				var path = ModPaths.modPath(modFolder.folder, 'data/options/' + filename);
+				try {
+					var parsed:Dynamic = haxe.Json.parse(ModPaths.readContent(path));
+					var entries:Array<Dynamic> = cast Reflect.field(parsed, "options");
+					if (entries == null) continue;
+					var changed = false;
+					for (entry in entries) {
+						var name:String = Reflect.field(entry, "name");
+						if (changedNames != null && !changedNames.contains(name)) continue;
+						var option = findCustomOption(name);
+						if (option == null || (option.modSource != null && option.modSource != modFolder.folder)) continue;
+						if (Reflect.field(entry, "value") == option.value) continue;
+						Reflect.setField(entry, "value", option.value);
+						changed = true;
 					}
+					if (changed) sys.io.File.saveContent(path, haxe.Json.stringify(parsed, null, "\t"));
+				} catch (error:Dynamic) {
+					trace("Could not save options " + path + ": " + error);
 				}
 			}
 		}

@@ -5,6 +5,9 @@ import flixel.FlxSprite;
 import flixel.text.FlxText;
 import flixel.util.FlxColor;
 import flixel.group.FlxGroup.FlxTypedGroup;
+import system.OptionKeyRepeat;
+import system.OptionNumberMath;
+import game.OptionValueAlphabet;
 
 using StringTools;
 
@@ -99,6 +102,13 @@ class PreferencesSubstate extends MusicBeatSubstate
 	private var grpOptions:FlxTypedGroup<Alphabet>;
 	private var checkboxArray:Array<CheckboxThingie> = [];
 	private var checkboxNumber:Array<Int> = [];
+	// Names and values both use Alphabet; changing a value reuses pooled glyphs.
+	private var valueTexts:Array<OptionValueAlphabet> = [];
+	private var keyRepeat:OptionKeyRepeat = new OptionKeyRepeat();
+	private var suppressHorizontal:Bool = false;
+	private var pendingCustomNames:Array<String> = [];
+	private var pendingFrameRate:Bool = false;
+	private var frameRateDelay:Float = 0;
 	private var descText:FlxText;
 	private var bg:FlxSprite;
 
@@ -137,10 +147,13 @@ class PreferencesSubstate extends MusicBeatSubstate
 
 		buildOptions();
 
+		var valueAtlas = Paths.getSparrowAtlas('alphabet');
+		var valueGlyphs = OptionValueAlphabet.buildGlyphMap(valueAtlas);
 		for (i in 0...options.length)
 		{
 			var isCentered:Bool = options[i].isUnselectable;
-			var optionLabel:String = getOptionLabel(options[i]);
+			var optionLabel:String = options[i].name.split('_').join('-');
+			if (!isCentered && hasValueText(options[i])) optionLabel += ':';
 
 			var optionText:Alphabet = new Alphabet(0, 70 * i, optionLabel, false, false);
 			optionText.isMenuItem = true;
@@ -164,6 +177,36 @@ class PreferencesSubstate extends MusicBeatSubstate
 			optionText.yMult = 90;
 			optionText.targetY = i;
 			grpOptions.add(optionText);
+
+			var valueText:OptionValueAlphabet = null;
+			if (!isCentered && hasValueText(options[i])) {
+				// Limit very long names, but put the value directly after the final glyph.
+				var nameWidth = FlxG.width * 0.64 - optionText.x - VALUE_GAP;
+				var labelWidth = optionValueX(optionText) - optionText.x - VALUE_GAP;
+				if (nameWidth > 0 && labelWidth > nameWidth) {
+					var ratio = nameWidth / labelWidth;
+					for (letter in optionText.lettersArray) {
+						var localX = letter.x - optionText.x;
+						var localY = letter.y - optionText.y;
+						letter.scale.set(letter.scale.x * ratio, letter.scale.y * ratio);
+						letter.updateHitbox();
+						letter.setPosition(optionText.x + localX * ratio, optionText.y + localY * ratio);
+					}
+				}
+				var valueX = optionValueX(optionText);
+				var label = getValueText(options[i]);
+				var reserve:Int = options[i].type == OptionType.FLOAT ? 24 : 14;
+				if (options[i].type == OptionType.STRING && options[i].values != null) {
+					for (choice in options[i].values)
+						reserve = Std.int(Math.max(reserve, choice.length + 4));
+				}
+				reserve = Std.int(Math.max(reserve, label.length));
+				valueText = new OptionValueAlphabet(valueAtlas, valueGlyphs,
+					label, reserve, Math.max(1, FlxG.width - valueX - 40));
+				valueText.scrollFactor.set();
+				add(valueText);
+			}
+			valueTexts.push(valueText);
 
 			if (!isCentered && (options[i].type == null || options[i].type == OptionType.BOOL))
 			{
@@ -267,27 +310,73 @@ class PreferencesSubstate extends MusicBeatSubstate
     }
 
 	var nextAccept:Int = 5;
-	var optionHoldTimer:Float = 0;
-	var optionHoldTime:Float = 0;
-
-	function getOptionLabel(option:Option):String {
-		if (option.name == 'FPS Cap') {
-			return 'FPS Cap: ' + Std.string(Config.fpsCap);
-		}
-		if (option.type == OptionType.FLOAT) {
-			return option.name + ': ' + Std.string(Math.round(Config.getFloat(option.name) * 10) / 10);
-		}
-		if (option.type == OptionType.INT || option.type == OptionType.STRING) {
-			return option.name + ': ' + Std.string(Config.getOptionValue(option.name));
-		}
-		return option.name.split('_').join('-');
+	function hasValueText(option:Option):Bool {
+		return option.type == OptionType.INT || option.type == OptionType.FLOAT || option.type == OptionType.STRING;
 	}
 
-	function refreshOptionLabels():Void {
-		for (i in 0...grpOptions.members.length) {
-			if (i < options.length) {
-				grpOptions.members[i].changeText(getOptionLabel(options[i]));
+	function getValueText(option:Option):String {
+		var value:String;
+		if (option.type == OptionType.FLOAT) {
+			var step = option.step == null ? 0.1 : option.step;
+			var min = option.min == null ? 0.0 : option.min;
+			var max = option.max == null ? 1.0 : option.max;
+			value = Std.string(OptionNumberMath.rounded(Config.getFloat(option.name), step, min, max));
+		} else {
+			value = Std.string(Config.getOptionValue(option.name));
+		}
+		return "< " + value + " >";
+	}
+
+	function refreshSelectedValue():Void {
+		var valueText = valueTexts[curSelected];
+		if (valueText != null) {
+			var label = getValueText(options[curSelected]);
+			if (valueText.text != label) valueText.changeText(label);
+		} else {
+			for (i in 0...checkboxArray.length) {
+				if (checkboxNumber[i] != curSelected) continue;
+				var checkbox = checkboxArray[i];
+				var checked = Config.getOptionValue(options[curSelected].name) == true;
+				if (checkbox.daValue != checked) checkbox.daValue = checked;
+				break;
 			}
+		}
+	}
+
+	static inline var VALUE_GAP:Float = 20;
+
+	// Alphabet places each character on its own baseline inside the sprite group.
+	// Use the last real glyph rather than the group's bounding box or a screen column.
+	function optionValueX(row:Alphabet):Float {
+		if (row.lettersArray.length == 0) return row.x + VALUE_GAP;
+		var last = row.lettersArray[row.lettersArray.length - 1];
+		return last.x + last.width + VALUE_GAP;
+	}
+
+	function optionValueBaseline(row:Alphabet):Float {
+		if (row.lettersArray.length == 0) return row.y + 90;
+		var last = row.lettersArray[row.lettersArray.length - 1];
+		return last.y + last.height;
+	}
+
+	function syncValuePositions():Void {
+		for (i in 0...valueTexts.length) {
+			var valueText = valueTexts[i];
+			if (valueText == null) continue;
+			var row = grpOptions.members[i];
+			valueText.x = optionValueX(row);
+			valueText.y = optionValueBaseline(row) - valueText.contentHeight;
+		}
+	}
+
+	function flushPendingOptions():Void {
+		if (pendingFrameRate) {
+			pendingFrameRate = false;
+			Config.applyFrameRate();
+		}
+		if (pendingCustomNames.length > 0) {
+			Config.saveCustomOptions(pendingCustomNames);
+			pendingCustomNames = [];
 		}
 	}
 
@@ -302,7 +391,7 @@ class PreferencesSubstate extends MusicBeatSubstate
 			case 'FPS Counter':
 				daText = "Show the FPS counter on screen.";
 			case 'FPS Cap':
-				daText = "Frame limit: " + Config.fpsCap + " FPS.";
+				daText = "Frame limit. Hold LEFT / RIGHT to adjust faster.";
 			case 'BotPlay':
 				daText = "Automatically plays for you.";
 			case 'MiddleScroll':
@@ -322,10 +411,10 @@ class PreferencesSubstate extends MusicBeatSubstate
 					daText = "";
 				}
 		}
-		descText.text = daText;
+		if (descText.text != daText) descText.text = daText;
 	}
 
-	function applyOptionValue(selectedOption:Option, direction:Int = 1):Void {
+	function applyOptionValue(selectedOption:Option, direction:Int = 1, count:Int = 1, wrap:Bool = true):Void {
 		var selectedName:String = selectedOption.name;
 		var selectedType:OptionType = selectedOption.type == null ? OptionType.BOOL : selectedOption.type;
 		var currentValue:Dynamic = Config.getOptionValue(selectedName);
@@ -335,23 +424,19 @@ class PreferencesSubstate extends MusicBeatSubstate
 			case OptionType.BOOL:
 				nextValue = !cast(currentValue, Bool);
 			case OptionType.INT:
-				var current:Int = cast(currentValue, Int);
+				var current:Int = Config.getInt(selectedName);
 				var minValue:Int = selectedOption.min != null ? Std.int(selectedOption.min) : 0;
 				var maxValue:Int = selectedOption.max != null ? Std.int(selectedOption.max) : 100;
 				var stepValue:Int = selectedOption.step != null ? Std.int(selectedOption.step) : 1;
-				var calc:Int = current + (stepValue * direction);
-				if (calc < minValue) calc = maxValue;
-				if (calc > maxValue) calc = minValue;
-				nextValue = calc;
+				nextValue = Std.int(OptionNumberMath.advance(current, minValue, maxValue,
+					stepValue, direction, count, wrap));
 			case OptionType.FLOAT:
-				var current:Float = cast(currentValue, Float);
+				var current:Float = Config.getFloat(selectedName);
 				var stepValue:Float = selectedOption.step != null ? selectedOption.step : 0.1;
 				var minValue:Float = selectedOption.min != null ? selectedOption.min : 0;
 				var maxValue:Float = selectedOption.max != null ? selectedOption.max : 1;
-				var calc:Float = current + (stepValue * direction);
-				if (calc < minValue) calc = maxValue;
-				if (calc > maxValue) calc = minValue;
-				nextValue = calc;
+				nextValue = OptionNumberMath.advance(current, minValue, maxValue,
+					stepValue, direction, count, wrap);
 			case OptionType.STRING:
 				if (selectedOption.values != null && selectedOption.values.length > 0) {
 					var currentIndex:Int = selectedOption.values.indexOf(cast(currentValue, String));
@@ -363,124 +448,80 @@ class PreferencesSubstate extends MusicBeatSubstate
 				}
 		}
 
-		Config.setOptionValue(selectedName, nextValue);
+		if (nextValue == currentValue) return;
+		// Defer disk writes and FPS reconfiguration until the key is released/menu closes.
+		if (!Config.setOptionValue(selectedName, nextValue, false, false)) return;
+		if (Config.isCustomOption(selectedName) && !pendingCustomNames.contains(selectedName))
+			pendingCustomNames.push(selectedName);
+		if (selectedName == 'FPS Cap') {
+			pendingFrameRate = true;
+			frameRateDelay = 0.15;
+		}
+		refreshSelectedValue();
 		if (selectedName == 'FPS Counter' && Main.fpsVar != null) {
 			Main.fpsVar.visible = Config.showFPS;
 		}
 	}
 
-	override function update(elapsed:Float)
-	{
-		if (controls.UP_P)
-		{
-			changeSelection(-1);
-		}
-
-		if (controls.DOWN_P)
-		{
-			changeSelection(1);
-		}
-
-        var holdDirection:Int = 0;
-
-        if (controls.LEFT) holdDirection = -1;
-        if (controls.RIGHT) holdDirection = 1;
-
-        var pressed:Bool = controls.LEFT_P || controls.RIGHT_P;
-
-        if (holdDirection != 0) {
-        	var selectedOption:Option = options[curSelected];
-        	var selectedType:OptionType = selectedOption.type == null ? OptionType.BOOL : selectedOption.type;
-
-        	if (selectedType == OptionType.INT || selectedType == OptionType.FLOAT || selectedType == OptionType.STRING) {
-        		if (pressed) {
-        			optionHoldTime = 0;
-        			optionHoldTimer = 0.02;
-
-        			applyOptionValue(selectedOption, holdDirection);
-
-        			refreshOptionLabels();
-        			updateDescriptionText();
-        			FlxG.sound.play(Paths.sound('scrollMenu'));
-        			reloadValues();
-        		} else {
-        			optionHoldTime += elapsed;
-        			optionHoldTimer -= elapsed;
-
-        			var repeatDelay:Float = Math.max(0, 0.03 - optionHoldTime * 0.015);
-
-        			if (optionHoldTimer <= 0) {
-        				applyOptionValue(selectedOption, holdDirection);
-
-        				refreshOptionLabels();
-        				updateDescriptionText();
-        				reloadValues();
-
-        				optionHoldTimer = repeatDelay;
-        			}
-        		}
-        	}
-        } else {
-        	optionHoldTime = 0;
-        	optionHoldTimer = 0;
-        }
-
+	override function update(elapsed:Float) {
 		if (controls.BACK) {
-			grpOptions.forEachAlive(function(spr:Alphabet) {
-				spr.alpha = 0;
-			});
-			for (i in 0...checkboxArray.length) {
-				var spr:CheckboxThingie = checkboxArray[i];
-				if(spr != null) {
-					spr.alpha = 0;
-				}
-			}
-			bg.alpha = 0;
-			descText.alpha = 0;
+			flushPendingOptions();
 			close();
+			return;
 		}
 
-		var usesCheckbox = true;
-		if(usesCheckbox) {
-			if(controls.ACCEPT && nextAccept <= 0) {
-				var selectedOption:Option = options[curSelected];
-				var selectedName:String = selectedOption.name;
-				var selectedType:OptionType = selectedOption.type == null ? OptionType.BOOL : selectedOption.type;
-				var newValue:Dynamic = Config.getOptionValue(selectedName);
+		var navigation = controls.UP_P || controls.DOWN_P;
+		if (navigation) {
+			changeSelection(controls.UP_P ? -1 : 1);
+			keyRepeat.reset();
+			suppressHorizontal = true;
+		}
 
-				switch(selectedType) {
-					case OptionType.BOOL:
-						newValue = !cast(newValue, Bool);
-					case OptionType.INT:
-						applyOptionValue(selectedOption, 1);
-						newValue = Config.getOptionValue(selectedName);
-					case OptionType.FLOAT:
-						applyOptionValue(selectedOption, 1);
-						newValue = Config.getOptionValue(selectedName);
-					case OptionType.STRING:
-						applyOptionValue(selectedOption, 1);
-						newValue = Config.getOptionValue(selectedName);
-				}
+		var selectedOption = options[curSelected];
+		var numeric = selectedOption.type == OptionType.INT || selectedOption.type == OptionType.FLOAT;
+		var holdDirection:Int = 0;
+		var pressed = controls.LEFT_P || controls.RIGHT_P;
+		if (controls.LEFT_P && !controls.RIGHT_P) holdDirection = -1;
+		else if (controls.RIGHT_P && !controls.LEFT_P) holdDirection = 1;
+		else if (controls.LEFT && !controls.RIGHT) holdDirection = -1;
+		else if (controls.RIGHT && !controls.LEFT) holdDirection = 1;
 
-				if (selectedType == OptionType.BOOL) {
-					Config.setOptionValue(selectedName, newValue);
-				}
-				if (selectedName == 'FPS Counter' && Main.fpsVar != null) {
-					Main.fpsVar.visible = Config.showFPS;
-				}
-				buildOptions(); 
-				refreshOptionLabels();
-				FlxG.sound.play(Paths.sound('scrollMenu'));
-				reloadValues();
+		if (!navigation && (holdDirection == 0 || pressed)) suppressHorizontal = false;
+		var count = 0;
+		if (hasValueText(selectedOption) && !suppressHorizontal && !navigation) {
+			count = keyRepeat.tick(holdDirection, pressed, elapsed, numeric);
+			if (count > 0) {
+				applyOptionValue(selectedOption, holdDirection, count, keyRepeat.first);
+				if (keyRepeat.first) FlxG.sound.play(Paths.sound('scrollMenu'));
+			}
+		} else {
+			keyRepeat.reset();
+		}
+
+		if (controls.ACCEPT && nextAccept <= 0 && count == 0 && !navigation) {
+			applyOptionValue(selectedOption);
+			FlxG.sound.play(Paths.sound('scrollMenu'));
+		}
+
+		// Apply the new cap once, rather than resetting Flixel's timing on every step.
+		if (pendingFrameRate && (!controls.LEFT && !controls.RIGHT || navigation)) {
+			frameRateDelay -= elapsed;
+			if (frameRateDelay <= 0 || navigation) {
+				pendingFrameRate = false;
+				Config.applyFrameRate();
 			}
 		}
 
-		if(nextAccept > 0) {
-			nextAccept -= 1;
-		}
+		if (nextAccept > 0) nextAccept--;
 		super.update(elapsed);
+		syncValuePositions();
 	}
-	
+
+	override public function destroy():Void {
+		flushPendingOptions();
+		super.destroy();
+	}
+
 	function changeSelection(change:Int = 0)
 	{
 		do {
@@ -514,6 +555,13 @@ class PreferencesSubstate extends MusicBeatSubstate
 			}
 		}
 
+		for (i in 0...valueTexts.length) {
+			var valueText = valueTexts[i];
+			if (valueText == null) continue;
+			valueText.alpha = grpOptions.members[i].alpha;
+			valueText.color = i == curSelected ? 0xFF80D6FF : FlxColor.WHITE;
+		}
+		syncValuePositions();
 		FlxG.sound.play(Paths.sound('scrollMenu'));
 	}
 
@@ -523,11 +571,8 @@ class PreferencesSubstate extends MusicBeatSubstate
 			if(checkbox != null) {
 				var optionName:String = options[checkboxNumber[i]].name;
 				var optionValue:Dynamic = Config.getOptionValue(optionName);
-				if (Std.isOfType(optionValue, Bool)) {
-					checkbox.daValue = cast(optionValue, Bool);
-				} else {
-					checkbox.daValue = false;
-				}
+				var checked:Bool = Std.isOfType(optionValue, Bool) && optionValue == true;
+				if (checkbox.daValue != checked) checkbox.daValue = checked;
 			}
 		}
 	}

@@ -303,12 +303,11 @@ class AlphaCharacter extends FlxSprite
 	public var row:Int = 0;
 	public var baselineY:Float = 110;
 
-	public function new(x:Float, y:Float, baselineY:Float = 110)
+	public function new(x:Float, y:Float, baselineY:Float = 110, ?cachedAtlas:FlxAtlasFrames)
 	{
 		super(x, y);
 		this.baselineY = baselineY;
-		var tex = Paths.getSparrowAtlas('alphabet');
-		frames = tex;
+		frames = cachedAtlas != null ? cachedAtlas : Paths.getSparrowAtlas('alphabet');
 
 		antialiasing = true;
 	}
@@ -363,9 +362,18 @@ class AlphaCharacter extends FlxSprite
 		y += row * 60;
 	}
 
-	public function createSymbol(letter:String)
+	/** Same atlas naming as createLetter/createNumber/createSymbol. */
+	public static function glyphPrefix(letter:String):String
 	{
-		var symbolName:String = switch (letter)
+		if (numbers.indexOf(letter) != -1) return letter + "0000";
+		if (alphabet.indexOf(letter.toLowerCase()) != -1)
+			return letter + (letter.toLowerCase() == letter ? " lowercase" : " capital");
+		return symbolPrefix(letter);
+	}
+
+	public static function symbolPrefix(letter:String):String
+	{
+		return switch (letter)
 		{
 			case '#': 'hashtag';
 			case '.': 'period';
@@ -383,8 +391,11 @@ class AlphaCharacter extends FlxSprite
 			case '@': '@';
 			default: letter;
 		};
+	}
 
-		animation.addByPrefix(letter, symbolName, 24);
+	public function createSymbol(letter:String)
+	{
+		animation.addByPrefix(letter, symbolPrefix(letter), 24);
 		animation.play(letter);
 
 		updateHitbox();
