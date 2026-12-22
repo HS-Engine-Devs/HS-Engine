@@ -79,6 +79,28 @@ class PlayState extends MusicBeatState
     private var chartSeekAudioWait:Float = 0;
     private var chartSeekAudioRetried:Bool = false;
 
+    // Replay the authored chart/script history without running gameplay.
+    public var isChartSeeking(default, null):Bool = false;
+    public var chartSeekTarget(default, null):Float = 0;
+    private var chartSeekRestoreReady:Bool = false;
+    private var seekReplayTimeline:states.editors.charting.ChartTimeline;
+    private var seekReplayEvents:Array<ChartEvent> = [];
+    private var seekReplayEventIndex:Int = 0;
+    private var seekReplayStep:Int = 1;
+    private var seekReplayTime:Float = 0;
+    private var seekReplaySection:Int = -1;
+    private var seekReplayEffects:Array<ChartEvent> = [];
+    private var seekManagersSuspended:Bool = false;
+    private var seekTweenManagerWasActive:Bool = true;
+    private var seekTimerManagerWasActive:Bool = true;
+    #if sys
+    private var seekStepScripts:Array<ModScripts> = [];
+    #end
+
+    public function isPreparingChartSeek():Bool {
+        return chartTestMode && chartSeekStart >= 0 && !chartSeekRestoreReady;
+    }
+
     public function new(chartTestMode:Bool = false, seekTime:Float = -1, testLength:Float = 0) {
         super();
         this.chartTestMode = chartTestMode;
@@ -107,6 +129,14 @@ class PlayState extends MusicBeatState
     public function stopChartTestAudio():Void {
         if (!chartTestMode) return;
         chartSeekAudioPending = false;
+        chartSeekStart = -1;
+        if (isChartSeeking) {
+            // Cancelling/error during reconstruction must not resume delayed
+            // historic callbacks in an outgoing state.
+            FlxTween.globalManager.clear();
+            FlxTimer.globalManager.clear();
+        }
+        finishChartSeekManagers();
         if (FlxG.sound.music != null) {
             FlxG.sound.music.onComplete = null;
             FlxG.sound.music.stop();
@@ -314,6 +344,7 @@ class PlayState extends MusicBeatState
         if (chartTestMode) {
             isStoryMode = false;
             startOnTime = 0;
+            tankmangood = 0;
             if (chartSeekStart >= 0) Logger.log("Chart seek: creating PlayState at " + chartSeekStart + " ms");
         }
 
@@ -329,7 +360,12 @@ class PlayState extends MusicBeatState
                     songEvents.push(event);
             }
         }
-        songEvents.sort(function(a, b) return Reflect.compare(a.strumtime, b.strumtime));
+        var orderedEvents = [for (i in 0...songEvents.length) {event: songEvents[i], index: i}];
+        orderedEvents.sort(function(a, b) {
+            var byTime = Reflect.compare(a.event.strumtime, b.event.strumtime);
+            return byTime == 0 ? Reflect.compare(a.index, b.index) : byTime;
+        });
+        songEvents = [for (entry in orderedEvents) entry.event];
 
 		// var gameCam:FlxCamera = FlxG.camera;
 		camGame = new FlxCamera();
@@ -1541,6 +1577,8 @@ class PlayState extends MusicBeatState
 		});
 
 		variables.set("startVideo", function(videoFile:String) {
+            // An old cutscene must not interrupt a seek.
+            if (isChartSeeking) return true;
 			#if VIDEOS
 			if(sys.FileSystem.exists(Paths.video(videoFile))) {
 				startVideo(videoFile);
@@ -1589,6 +1627,8 @@ class PlayState extends MusicBeatState
 		variables.set("inCutscene", inCutscene);
 		variables.set("curBeat", curBeat);
 		variables.set("curStep", curStep);
+        variables.set("isChartSeeking", isChartSeeking);
+        variables.set("chartSeekTarget", chartSeekTarget);
 
 		variables.set("playerStrums", playerStrums);
 		variables.set("dadStrums", dadStrums);
@@ -1635,6 +1675,16 @@ class PlayState extends MusicBeatState
             if (s != null && s.interp != null) {
                 s.interp.variables.set(varName, value);
             }
+        }
+    }
+
+    private function publishScriptTiming(sectionIndex:Int):Void {
+        setOnScripts("curStep", curStep);
+        setOnScripts("curBeat", curBeat);
+        setOnScripts("curSection", sectionIndex);
+        if (sectionIndex >= 0 && sectionIndex < SONG.notes.length && SONG.notes[sectionIndex] != null) {
+            setOnScripts("mustHitSection", SONG.notes[sectionIndex].mustHitSection);
+            setOnScripts("altAnim", SONG.notes[sectionIndex].altAnim);
         }
     }
 
@@ -1954,7 +2004,7 @@ class PlayState extends MusicBeatState
 
         // Start on the first update after createPost and the transition, not in create().
         if (chartTestMode && chartSeekStart >= 0) {
-            Conductor.songPosition = 0;
+            Conductor.songPosition = chartSeekRestoreReady ? chartSeekTarget : 0;
             return;
         }
 
@@ -2192,49 +2242,217 @@ class PlayState extends MusicBeatState
 	var lastReportedPlayheadPosition:Int = 0;
 	var songTime:Float = 0;
 
-    /** Position the freshly rebuilt test state before allowing the audio clock to run. */
+    /** A replay is deliberately separated from gameplay (notes, HP, spawn and input).
+        Managers are manually advanced on the historic clock, not the wall clock. */
     private function prepareChartSeek(time:Float):Float {
         var target = Math.max(0, Math.min(time, Math.max(0, FlxG.sound.music.length - 1)));
         FlxG.sound.music.onComplete = null;
         FlxG.sound.music.stop();
         if (vocals != null) vocals.stop();
-        // Keep the game clock at target while restoring scripts. Start a fresh
-        // channel at that position afterwards; do not seek a paused channel.
-        Conductor.songPosition = target;
-        Conductor.lastSongPos = target;
-        songTime = target;
-        previousFrameTime = FlxG.game.ticks;
-        lastReportedPlayheadPosition = Std.int(target);
 
-        var timeline = new states.editors.charting.ChartTimeline(SONG.bpm, SONG.notes);
-        curSection = timeline.sectionAt(target);
-        curStep = Math.floor(timeline.stepAt(target));
-        curBeat = Math.floor(curStep / 4);
-        Conductor.changeBPM(15000.0 / timeline.stepMs(curSection));
+        chartSeekTarget = target;
+        chartSeekRestoreReady = false;
+        // The arrows were already prepared by startCountdown in create().
+        // The simulated history begins exactly at songStart, not countdown.
+        startedCountdown = true;
+        countdownWaitingForFade = false;
+        isChartSeeking = true;
+        seekReplayTimeline = new states.editors.charting.ChartTimeline(SONG.bpm, SONG.notes);
+        seekReplayEvents = songEvents.copy();
+        seekReplayEventIndex = 0;
+        seekReplayStep = 1;
+        seekReplayTime = 0;
+        seekReplaySection = -1;
+        seekReplayEffects = [];
+        seekTweenManagerWasActive = FlxTween.globalManager.active;
+        seekTimerManagerWasActive = FlxTimer.globalManager.active;
+        seekManagersSuspended = true;
+        FlxTween.globalManager.active = false;
+        FlxTimer.globalManager.active = false;
+
+        // A running song normally enables zoom decay. Emulate it during replay
+        // so hundreds of older beat bumps do not accumulate on the camera.
+        if (target > 0 && Config.camZooms) camZooming = true;
+        #if sys
+        seekStepScripts = [];
+        for (script in scripts) {
+            if (script == null || script.interp == null) continue;
+            var seekHook = script.interp.variables.get("chartSeek");
+            if (seekHook != null && Reflect.isFunction(seekHook)) continue;
+            var stepHook = script.interp.variables.get("stepHit");
+            var beatHook = script.interp.variables.get("beatHit");
+            if ((stepHook != null && Reflect.isFunction(stepHook))
+                || (beatHook != null && Reflect.isFunction(beatHook))) seekStepScripts.push(script);
+        }
+        setOnScripts("isChartSeeking", true);
+        setOnScripts("chartSeekTarget", target);
+        #end
+        setSeekReplayClock(0);
+        Logger.log("Chart seek: reconstructing history to " + target + " ms");
         return target;
     }
 
-    /** Earlier persistent chart events can be restored; do not replay old shakes,
-        flashes, one-shot animations, or arbitrary script hooks in a burst. */
-    private function restoreChartSeekEvents(target:Float):Void {
-        var sectionBPMTime:Float = 0;
-        for (change in Conductor.bpmChangeMap)
-            if (change.songTime <= target) sectionBPMTime = change.songTime;
-        var first:Int = 0;
-        while (first < songEvents.length && songEvents[first].strumtime < target) {
-            var event = songEvents[first++];
-            switch (event.event.toLowerCase()) {
-                case "change character", "camera follow pos", "set hud alpha":
-                    performEvent(event, true);
-                case "bpm change":
-                    if (event.strumtime >= sectionBPMTime) performEvent(event, true);
-                case "tween hud alpha":
-                    var alpha = Std.parseFloat(event.variable1);
-                    if (!Math.isNaN(alpha)) camHUD.alpha = alpha;
-                default:
-            }
+    public function finishChartSeekManagers():Void {
+        if (seekManagersSuspended) {
+            FlxTween.globalManager.active = seekTweenManagerWasActive;
+            FlxTimer.globalManager.active = seekTimerManagerWasActive;
+            seekManagersSuspended = false;
         }
-        if (first > 0) songEvents.splice(0, first);
+        if (isChartSeeking) {
+            isChartSeeking = false;
+            #if sys
+            setOnScripts("isChartSeeking", false);
+            seekStepScripts = [];
+            #end
+        }
+        seekReplayTimeline = null;
+        seekReplayEvents = [];
+    }
+
+    private function setSeekReplayClock(time:Float):Void {
+        Conductor.songPosition = time;
+        Conductor.lastSongPos = time;
+        songTime = time;
+        curStep = Math.floor(seekReplayTimeline.stepAt(time) + 0.0000001);
+        curBeat = Math.floor(curStep / 4);
+        curSection = seekReplayTimeline.sectionAt(time);
+        // Section BPM changes replace an earlier event BPM; other sections do not.
+        if (seekReplaySection != curSection) {
+            if (seekReplaySection < 0 || (SONG.notes[curSection] != null && SONG.notes[curSection].changeBPM))
+                Conductor.changeBPM(15000.0 / seekReplayTimeline.stepMs(curSection));
+            seekReplaySection = curSection;
+        }
+        #if sys
+        publishScriptTiming(curSection);
+        #end
+    }
+
+    private function advanceSeekReplayClock(time:Float):Void {
+        var dt = (time - seekReplayTime) / 1000;
+        setSeekReplayClock(time);
+        seekReplayTime = time;
+        if (dt <= 0) return;
+
+        // Global managers are suspended outside this method so replay spanning
+        // several rendered frames cannot advance a timer twice.
+        if (seekTimerManagerWasActive) {
+            FlxTimer.globalManager.active = true;
+            FlxTimer.globalManager.update(dt);
+            FlxTimer.globalManager.active = false;
+        }
+        if (seekTweenManagerWasActive) {
+            FlxTween.globalManager.active = true;
+            FlxTween.globalManager.update(dt);
+            FlxTween.globalManager.active = false;
+        }
+        if (camZooming) {
+            var decay = Math.pow(0.95, dt * 60);
+            camGame.zoom = FlxMath.lerp(defaultCamZoom, camGame.zoom, decay);
+            camHUD.zoom = FlxMath.lerp(1, camHUD.zoom, decay);
+        }
+    }
+
+    /** Dispatch each beat and step in the same order as MusicBeatState, but only
+        to scripts lacking their own fast chartSeek hook. No note hits are faked. */
+    private function replayScriptStep(step:Int):Void {
+        curStep = step;
+        curBeat = Math.floor(step / 4);
+        #if sys
+        publishScriptTiming(curSection);
+        if (step % 4 == 0) {
+            for (script in seekStepScripts) script.callFunction("beatHit", [curBeat]);
+        }
+        for (script in seekStepScripts) script.callFunction("stepHit", [step]);
+        #end
+        applyBuiltInStepEvents();
+    }
+
+    /** A merge of the chart event list and BPM-aware step boundaries. Ties
+        dispatch JSON events before the step, like the live update. The 8 ms
+        budget prevents a long list of earlier HScript calls blocking a frame. */
+    private function restoreChartSeekEvents():Void {
+        var deadline = haxe.Timer.stamp() + 0.008;
+        var operations = 0;
+        while (operations < 256 && (operations == 0 || haxe.Timer.stamp() < deadline)) {
+            operations++;
+            var event:ChartEvent = seekReplayEventIndex < seekReplayEvents.length
+                ? seekReplayEvents[seekReplayEventIndex] : null;
+            if (event != null && (Math.isNaN(event.strumtime) || event.event == null)) {
+                seekReplayEventIndex++;
+                continue;
+            }
+            var eventTime = event == null ? Math.POSITIVE_INFINITY : Math.max(0, event.strumtime);
+            var stepTime = seekReplayTimeline.timeAt(seekReplayStep);
+            // Bound every manager tick so delayed callbacks and tween chains
+            // progress rather than all restarting at the eventual seek point.
+            var nextTime = Math.min(chartSeekTarget, Math.min(eventTime, stepTime));
+            if (nextTime > seekReplayTime + 0.000001) {
+                advanceSeekReplayClock(Math.min(nextTime, seekReplayTime + 1000.0 / 30));
+                continue;
+            }
+            if (event != null && eventTime <= chartSeekTarget && eventTime <= stepTime) {
+                seekReplayEventIndex++;
+                setSeekReplayClock(seekReplayTime);
+                performEvent(event, true);
+                continue;
+            }
+            if (stepTime <= chartSeekTarget) {
+                setSeekReplayClock(seekReplayTime);
+                replayScriptStep(seekReplayStep++);
+                continue;
+            }
+            completeChartSeekRestore();
+            return;
+        }
+    }
+
+    private function completeChartSeekRestore():Void {
+        setSeekReplayClock(chartSeekTarget);
+        // Historical JSON events have been dispatched, including the target
+        // boundary itself; the first live frame must not dispatch them again.
+        songEvents = songEvents.filter(function(event) {
+            return event != null && !Math.isNaN(event.strumtime) && event.strumtime > chartSeekTarget;
+        });
+        #if sys
+        callOnScripts("chartSeek", [chartSeekTarget, curStep, curBeat]);
+        #end
+        syncHealthHud(true);
+        chartSeekRestoreReady = true;
+        Logger.log("Chart seek: history restored, " + seekReplayEventIndex + " events / " + (seekReplayStep - 1) + " steps");
+    }
+
+    /** Old screen flashes/shakes are not replayed at full duration. If one
+        overlaps the destination, schedule only the remaining visible duration. */
+    private function rememberSeekCameraEffect(event:ChartEvent):Void {
+        var kind = event.event.toLowerCase();
+        var duration = Std.parseFloat(kind == "flash" ? event.variable1 : event.variable2);
+        var remaining = duration - (chartSeekTarget - event.strumtime) / 1000;
+        if (Math.isNaN(remaining) || remaining <= 0) return;
+        seekReplayEffects = seekReplayEffects.filter(function(old) return old.event.toLowerCase() != kind);
+        seekReplayEffects.push({
+            event: event.event,
+            strumtime: chartSeekTarget,
+            variable1: kind == "flash" ? Std.string(remaining) : event.variable1,
+            variable2: kind == "flash" ? event.variable2 : Std.string(remaining)
+        });
+    }
+
+    private function startRestoredChartSong():Void {
+        chartSeekStart = -1;
+        Conductor.songPosition = chartSeekTarget;
+        Conductor.lastSongPos = chartSeekTarget;
+        songTime = chartSeekTarget;
+        previousFrameTime = FlxG.game.ticks;
+        lastReportedPlayheadPosition = Std.int(chartSeekTarget);
+
+        paused = false;
+        persistentUpdate = true;
+        chartSeekAudioTarget = chartSeekTarget;
+        chartSeekAudioWait = 0;
+        chartSeekAudioRetried = false;
+        chartSeekAudioPending = true;
+        Logger.log("Chart seek: starting audio at " + chartSeekTarget + " ms");
+        startChartSeekAudio(chartSeekTarget);
     }
 
     private function startChartSeekAudio(position:Float):Void {
@@ -2258,6 +2476,9 @@ class PlayState extends MusicBeatState
         if (music != null && music.playing && !Math.isNaN(actual)
             && actual >= chartSeekAudioTarget - 80 && actual <= chartSeekAudioTarget + 1500) {
             chartSeekAudioPending = false;
+            finishChartSeekManagers();
+            for (effect in seekReplayEffects) performEvent(effect, false, false);
+            seekReplayEffects = [];
             Conductor.songPosition = Math.max(chartSeekAudioTarget, actual);
             Conductor.lastSongPos = Conductor.songPosition;
             songTime = Conductor.songPosition;
@@ -2336,31 +2557,8 @@ class PlayState extends MusicBeatState
 		#if sys
 		callOnScripts('songStart', []);
         #end
-        if (seeking) {
-            Logger.log("Chart seek: restoring events at " + seekPosition + " ms");
-            restoreChartSeekEvents(seekPosition);
-            #if sys
-            setOnScripts("curStep", curStep);
-            setOnScripts("curBeat", curBeat);
-            callOnScripts("chartSeek", [seekPosition, curStep, curBeat]);
-            #end
-            // Restore the HUD immediately after chartSeek/songStart hooks,
-            // not after the first normal gameplay update.
-            syncHealthHud(true);
-            chartSeekStart = -1;
-            Conductor.songPosition = seekPosition;
-            Conductor.lastSongPos = seekPosition;
-            songTime = seekPosition;
-            if (!paused) {
-                chartSeekAudioTarget = seekPosition;
-                chartSeekAudioWait = 0;
-                chartSeekAudioRetried = false;
-                chartSeekAudioPending = true;
-                Logger.log("Chart seek: starting audio at " + seekPosition + " ms");
-                startChartSeekAudio(seekPosition);
-            }
-            previousFrameTime = FlxG.game.ticks;
-        }
+        // A seek begins reconstruction from 0 here. The update loop restores
+        // history in batches, reveals the state and only then starts playback.
 	}
 
 	var debugNum:Int = 0;
@@ -2547,6 +2745,10 @@ class PlayState extends MusicBeatState
 
 	override public function openSubState(SubState:FlxSubState)
 	{
+        if (isChartSeeking) {
+            if (SubState != null) SubState.destroy();
+            return;
+        }
 		if (paused)
 		{
 			if (FlxG.sound.music != null)
@@ -2711,24 +2913,30 @@ class PlayState extends MusicBeatState
 			if (system.StateTransition.isBusy()) return;
 			leavingForSong = false;
 		}
-		if (countdownWaitingForFade && !system.StateTransition.isBusy())
-			beginCountdownClock();
-        if (chartTestMode && chartSeekStart >= 0 && startingSong) {
-            // Keep the health HUD correct even while the rest of the state
-            // deliberately skips super.update during the incoming fade.
-            syncHealthHud(true);
-            // The outgoing state may have destroyed its audio channel. Nothing
-            // in the gameplay update should run until the new seek has started.
-            if (startedCountdown && !system.StateTransition.isBusy()) {
-                try {
-                    startSong();
-                } catch (error:Dynamic) {
-                    Logger.log("Error: chart seek startup: " + error);
-                    returnToChartEditor();
+        if (chartTestMode && chartSeekStart >= 0) {
+            if (FlxG.keys.justPressed.ESCAPE) {
+                returnToChartEditor();
+                return;
+            }
+            // Reconstruct under the transition's black cover. Do not process
+            // notes/events via the regular update or start the real audio yet.
+            try {
+                if (!chartSeekRestoreReady) {
+                    if (!isChartSeeking) startSong();
+                    restoreChartSeekEvents();
+                } else if (!system.StateTransition.isBusy()) {
+                    if (!startedCountdown) beginCountdownClock();
+                    startRestoredChartSong();
                 }
+                syncHealthHud(true);
+            } catch (error:Dynamic) {
+                Logger.log("Error: chart seek restoration: " + error);
+                returnToChartEditor();
             }
             return;
         }
+		if (countdownWaitingForFade && !system.StateTransition.isBusy())
+			beginCountdownClock();
         if (chartSeekAudioPending) {
             syncHealthHud(true);
             try {
@@ -2740,8 +2948,9 @@ class PlayState extends MusicBeatState
             }
         }
         // Keep the same timing source even if the player disables editor mode.
+        // Never step backwards over the restored boundary on audio startup.
         if (startedInChartEditor && !startingSong && !paused && FlxG.sound.music != null && FlxG.sound.music.playing)
-            Conductor.songPosition = FlxG.sound.music.time;
+            Conductor.songPosition = Math.max(chartSeekTarget, FlxG.sound.music.time);
 
 		#if !debug
 		perfectMode = false;
@@ -3351,8 +3560,13 @@ class PlayState extends MusicBeatState
 		#end
 	}
 
-	function performEvent(event:ChartEvent, restoring:Bool = false) {
-		switch (event.event.toLowerCase()) {
+	function performEvent(event:ChartEvent, restoring:Bool = false, notifyScripts:Bool = true) {
+        if (event == null || event.event == null) return;
+        var kind = event.event.toLowerCase();
+        if (restoring && (kind == "screen shake" || kind == "flash")) {
+            rememberSeekCameraEffect(event);
+        } else {
+            switch (kind) {
 			case "bpm change":
 				var newBPM = Std.parseFloat(event.variable1);
 				if (!Math.isNaN(newBPM)) {
@@ -3363,9 +3577,9 @@ class PlayState extends MusicBeatState
 				var target = event.variable2;
 				if (animName != null && target != null) {
 					switch (target.toLowerCase()) {
-						case "bf": boyfriend.playAnim(animName, true);
-						case "dad": dad.playAnim(animName, true);
-						case "gf": gf.playAnim(animName, true);
+						case "bf": if (boyfriend != null) boyfriend.playAnim(animName, true);
+						case "dad": if (dad != null) dad.playAnim(animName, true);
+						case "gf": if (gf != null) gf.playAnim(animName, true);
 					}
 				}
 			case "camera follow pos":
@@ -3422,9 +3636,12 @@ class PlayState extends MusicBeatState
 				if (!Math.isNaN(alpha)) {
 					camHUD.alpha = alpha;
 				}
-		}
+		    }
+        }
 		#if sys
-		if (!restoring) callOnScripts("performEvent", [event]);
+        // Custom JSON events (including unknown event names) use the very
+        // same HScript entry point during playback and reconstruction.
+		if (notifyScripts) callOnScripts("performEvent", [event]);
 		#end
 	}
 
@@ -3446,6 +3663,7 @@ class PlayState extends MusicBeatState
 
 	function endSong():Void
 	{
+        if (isChartSeeking) return;
 		canPause = false;
 		deathCounter = 0;
 		FlxG.sound.music.volume = 0;
@@ -4495,6 +4713,7 @@ class PlayState extends MusicBeatState
 	}
 
     override function destroy():Void {
+        finishChartSeekManagers();
 		#if sys
 		callOnScripts("destroy", []);
 		#end
@@ -4508,9 +4727,13 @@ class PlayState extends MusicBeatState
 
 	override function stepHit()
 	{
+        // Audio can briefly report a time slightly before the destination.
+        // Do not call a script/engine event already executed in replay.
+        if (startedInChartEditor && chartSeekTarget > 0 && curStep < seekReplayStep) return;
 		super.stepHit();
 
 		#if sys
+        publishScriptTiming(Math.floor(curStep / 16));
 		callOnScripts("stepHit", [curStep]);
 		#end
 
@@ -4521,6 +4744,10 @@ class PlayState extends MusicBeatState
 			resyncVocals();
 		}
 
+        applyBuiltInStepEvents();
+    }
+
+    private function applyBuiltInStepEvents():Void {
         if (SONG.song.toLowerCase() == "2hot") {
 			var pozShit:FlxPoint = new FlxPoint(FlxMath.lerp(dad.getMidpoint().x + 150 + dad.cameraOffset[0], boyfriend.getMidpoint().x - 100 + boyfriend.cameraOffset[0], 0.5),
 			    FlxMath.lerp(dad.getMidpoint().y - 100 + dad.cameraOffset[1], boyfriend.getMidpoint().y - 100 + boyfriend.cameraOffset[1], 0.5));
@@ -4565,6 +4792,7 @@ class PlayState extends MusicBeatState
 		super.beatHit();
 
 		#if sys
+        publishScriptTiming(Math.floor(curStep / 16));
 		callOnScripts("beatHit", [curBeat]);
 		#end
 

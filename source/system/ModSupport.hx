@@ -499,6 +499,9 @@ class ModScripts {
         });
 
         interp.variables.set("switchState", function(state:String):Bool {
+            // Historical navigation cannot tear down the new PlayState.
+            if (PlayState.instance != null && FlxG.state == PlayState.instance && PlayState.instance.isChartSeeking)
+                return true;
             var switched = MenuRouter.switchScriptState(state);
             if (inMenuHook) {
                 menuSwitchAttempted = true;
@@ -508,6 +511,8 @@ class ModScripts {
         });
 
         interp.variables.set("openSubState", function(substate:String, pauseGame:Bool = false):Void {
+            if (PlayState.instance != null && FlxG.state == PlayState.instance && PlayState.instance.isChartSeeking)
+                return;
             var modSubStatePath = ModPaths.script("data/substates/" + substate);
             if (modSubStatePath != null) {
                 if (ModPaths.exists(modSubStatePath)) {

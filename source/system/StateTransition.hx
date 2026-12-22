@@ -215,6 +215,10 @@ class StateTransition extends Sprite
                 if (age >= ROUTE_TIMEOUT) recover();
             case SETTLING:
                 cover();
+                // Chart seek rebuilds history over several frames. Keep the
+                // curtain black until scripts/events and the HUD are ready.
+                var game = Std.downcast(FlxG.state, states.PlayState);
+                if (game != null && game.isPreparingChartSeek()) return;
                 settleFrames--;
                 if (settleFrames <= 0) {
                     phase = OPENING;
