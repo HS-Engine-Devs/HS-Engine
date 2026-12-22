@@ -45,7 +45,7 @@ class Character extends FlxSprite
 	public var BLINK_MIN:Float = 1;
 	public var BLINK_MAX:Float = 3;
 
-	public function new(x:Float, y:Float, ?character:String = "bf", ?isPlayer:Bool = false)
+	public function new(x:Float, y:Float, ?character:String = "bf", ?isPlayer:Bool = false, ?editorPreview:Bool = false)
 	{
 		super(x, y);
 
@@ -57,6 +57,7 @@ class Character extends FlxSprite
 
 		curCharacter = character;
 		this.isPlayer = isPlayer;
+		debugMode = editorPreview;
 
 		loadCharacterJson(curCharacter);
 		recalculateDanceIdle();
@@ -84,7 +85,8 @@ class Character extends FlxSprite
 			}
 		}
 
-		switch(curCharacter)
+		// The editor must not read gameplay-only song data.
+		if (!editorPreview) switch(curCharacter)
 		{
 			case 'pico-speaker':
 				skipDance = true;
@@ -120,12 +122,7 @@ class Character extends FlxSprite
 		else
 			json = cast parseTxt(rawJson);
 
-		if (Assets.exists(Paths.file("images/" + json.spritePath + ".txt", TEXT, "shared")))
-			frames = Paths.getPackerAtlas(json.spritePath, "shared");
-		if (Assets.exists(Paths.file("images/" + json.spritePath + ".xml", TEXT, "shared")))
-			frames = Paths.getSparrowAtlas(json.spritePath, "shared");
-		else
-			frames = Paths.getSparrowAtlas(json.spritePath);
+		frames = resolveAtlas(json.spritePath);
 
 		imageFile = json.spritePath;
 
@@ -137,7 +134,7 @@ class Character extends FlxSprite
 		singDuration = json.singDuration;
 
 		healthIcon = json.healthIcon;
-		originalFlipX = flipX;
+		originalFlipX = json.flipX;
 		flipX = json.flipX;
 
 		animationsArray = json.animations;
@@ -158,6 +155,24 @@ class Character extends FlxSprite
 			setGraphicSize(Std.int(width * jsonScale));
 			updateHitbox();
 		}
+	}
+
+	/** Resolve the same atlas in gameplay and in the character editor. */
+	public static function resolveAtlas(key:String):FlxAtlasFrames {
+		#if sys
+		var xml = ModPaths.modFolder("images/" + key + ".xml");
+		if (ModPaths.exists(xml)) return Paths.getSparrowAtlas(key);
+		var packer = ModPaths.modFolder("images/" + key + ".txt");
+		if (ModPaths.exists(packer))
+			return FlxAtlasFrames.fromSpriteSheetPacker(Paths.image(key), ModPaths.readContent(packer));
+		#end
+		if (Assets.exists(Paths.file("images/" + key + ".xml", TEXT, "shared")))
+			return Paths.getSparrowAtlas(key, "shared");
+		if (Assets.exists(Paths.file("images/" + key + ".txt", TEXT, "shared")))
+			return Paths.getPackerAtlas(key, "shared");
+		if (Assets.exists(Paths.file("images/" + key + ".txt", TEXT)))
+			return Paths.getPackerAtlas(key);
+		return Paths.getSparrowAtlas(key);
 	}
 
 	public static function parseTxt(rawTxt:String):CharJson {
