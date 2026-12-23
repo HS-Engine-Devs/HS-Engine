@@ -150,7 +150,7 @@ class PlayState extends MusicBeatState
         seenCutscene = false;
         leavingForSong = true;
         stopChartTestAudio();
-        system.StateTransition.switchTo(new states.editors.charting.ChartingEditorState());
+        system.StateTransition.switchTo(new states.editors.charting.ChartingEditorState(true));
     }
 
 	var halloweenLevel:Bool = false;

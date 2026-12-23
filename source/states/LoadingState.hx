@@ -192,7 +192,7 @@ class LoadingState extends MusicBeatState
 		callbacks = null;
 	}
 	
-	static function initSongsManifest()
+	public static function initSongsManifest()
 	{
 		var id = "songs";
 		var promise = new Promise<AssetLibrary>();

@@ -972,7 +972,6 @@ class WeekEditorState extends MusicBeatState {
         portraitSprites[i].visible=false;
         portraitMissing[i].visible=false;
         if (id=="") {
-            // EMPTY
             portraitMissing[i].text="EMPTY";
             portraitMissing[i].visible=true;
             return;

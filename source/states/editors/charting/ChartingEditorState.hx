@@ -6,6 +6,7 @@ import game.Event.EventListData;
 import system.Conductor.BPMChangeEvent;
 import system.Section.SwagSection;
 import system.Song.SwagSong;
+import states.editors.charting.ChartEditorCatalog.ChartFile;
 import flixel.FlxG;
 import flixel.FlxSprite;
 import flixel.addons.display.FlxGridOverlay;
@@ -125,6 +126,39 @@ class ChartingEditorState extends MusicBeatState
     var syncingUI:Bool = false;
     var autosaveDelay:Float = -1;
     var autosaveEnabled:Bool = true;
+    var savedChartSnapshot:String;
+    var pendingSaveSnapshot:String;
+    var chartDirty:Bool = false;
+    var dirtyCheckDelay:Float = -1;
+    var leaving:Bool = false;
+    var modalClosing:Bool = false;
+    var resumedFromTest:Bool;
+    var initialSavedSnapshot:String;
+    static var testReturnSnapshot:String;
+    static var testReturnBaseline:String;
+    static var testReturnFile:ChartFile;
+    static var testReturnFromMenu:Bool = false;
+    var activeChartFile:ChartFile;
+    var openedFromEditorMenu:Bool = false;
+
+    public function new(returnFromTest:Bool = false, ?baseline:String, ?chartFile:ChartFile, fromEditorMenu:Bool = false) {
+        super();
+        resumedFromTest = returnFromTest;
+        initialSavedSnapshot = baseline;
+        activeChartFile = chartFile;
+        openedFromEditorMenu = fromEditorMenu;
+    }
+
+    function markChartChanged():Void {
+        chartDirty = true;
+        dirtyCheckDelay = 0.25;
+    }
+
+    function refreshDirty():Bool {
+        chartDirty = savedChartSnapshot != null && snapshotSong() != savedChartSnapshot;
+        dirtyCheckDelay = -1;
+        return chartDirty;
+    }
     var selectionNotes:Array<Array<Dynamic>> = [];
     var selectionEvents:Array<ChartEvent> = [];
     var noteSources:Map<FlxSprite, Array<Dynamic>> = new Map();
@@ -188,6 +222,7 @@ class ChartingEditorState extends MusicBeatState
     }
 
     function scheduleAutosave():Void {
+        markChartChanged();
         if (autosaveEnabled) autosaveDelay = 0.75;
     }
 
@@ -331,8 +366,13 @@ class ChartingEditorState extends MusicBeatState
 		curRenderedEvents = new FlxTypedGroup<Event>();
 		curRenderedSustains = new FlxTypedGroup<FlxSprite>();
 
-		if (PlayState.SONG != null)
-			_song = cast Json.parse(Json.stringify(PlayState.SONG));
+        if (resumedFromTest && testReturnSnapshot != null) {
+            _song = cast Json.parse(testReturnSnapshot).song;
+            initialSavedSnapshot = testReturnBaseline;
+            activeChartFile = testReturnFile;
+            openedFromEditorMenu = testReturnFromMenu;
+        } else if (PlayState.SONG != null)
+            _song = cast Json.parse(Json.stringify(PlayState.SONG));
 		else
 		{
 			_song = {
@@ -348,6 +388,10 @@ class ChartingEditorState extends MusicBeatState
 			};
 		}
 
+        testReturnSnapshot = null;
+        testReturnBaseline = null;
+        testReturnFile = null;
+        testReturnFromMenu = false;
         normalizeSong();
         curSection = Std.int(FlxMath.bound(lastSection, 0, _song.notes.length - 1));
         FlxG.mouse.visible = true;
@@ -420,6 +464,8 @@ class ChartingEditorState extends MusicBeatState
         activeTabLine = fixedSprite(ChartEditorTheme.box(panelX, UI_box.y + 20, 1, 2, ChartEditorTheme.ACCENT, 0));
         activeTabLine.origin.set(0, 0);
         updateHeads();
+        savedChartSnapshot = initialSavedSnapshot != null ? initialSavedSnapshot : snapshotSong();
+        refreshDirty();
         updateInterface();
         super.create();
 	}
@@ -922,7 +968,10 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             end += duration;
             extended = true;
         }
-        if (extended) rebuildTiming();
+        if (extended) {
+            rebuildTiming();
+            markChartChanged();
+        }
     }
 
 
@@ -1062,10 +1111,13 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         timelineFill.scale.x = 0;
         timelineCursor = fixedSprite(ChartEditorTheme.box(chartLeft + 1, 36, 3, 20, ChartEditorTheme.TEXT, 0));
 
-        var globalW = Std.int((panelW - 16) / 3);
+        var buttonCount = openedFromEditorMenu ? 4 : 3;
+        var globalW = Std.int((panelW - (buttonCount - 1) * 8) / buttonCount);
         fixedButton(panelX, 19, globalW, 33, "Undo", undo);
         fixedButton(panelX + globalW + 8, 19, globalW, 33, "Redo", redo);
         fixedButton(panelX + (globalW + 8) * 2, 19, globalW, 33, "Save Chart", function() saveLevel(), "primary");
+        if (openedFromEditorMenu)
+            fixedButton(panelX + (globalW + 8) * 3, 19, globalW, 33, "Back", requestExit);
 
         // Left transport and status card.
         fixedSprite(ChartEditorTheme.box(18, 84, leftW, bodyHeight, ChartEditorTheme.PANEL));
@@ -1133,7 +1185,9 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         var current = FlxG.sound.music.time;
         var length = FlxG.sound.music.length;
         var progress = length > 0 ? FlxMath.bound(current / length, 0, 1) : 0;
-        songLabel.text = _song.song;
+        songLabel.text = (chartDirty ? "* " : "") + _song.song
+            + (activeChartFile != null ? " / " + activeChartFile.difficulty.toUpperCase() : "");
+        songLabel.color = chartDirty ? ChartEditorTheme.EVENT : ChartEditorTheme.ACCENT;
         transportTime.text = formatTime(current) + " / " + formatTime(length);
         playbackBtn.label.text = playing ? "Pause" : "Play";
         timelineFill.scale.x = progress;
@@ -1193,7 +1247,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     }
 
     override function getEvent(id:String, sender:Dynamic, data:Dynamic, ?params:Array<Dynamic>) {
-        if (syncingUI || _song == null || timing == null || _song.notes[curSection] == null) return;
+        if (leaving || _file != null || subState != null || syncingUI || _song == null || timing == null || _song.notes[curSection] == null) return;
         var sec = _song.notes[curSection];
         if (id == FlxUICheckBox.CLICK_EVENT && (sender is FlxUICheckBox)) {
             var check:FlxUICheckBox = cast sender;
@@ -1308,6 +1362,17 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         return timing.start(section == null ? curSection : section);
     }
 
+    function clearKeyboardFocus():Void {
+        var fields:Array<FlxInputText> = [typingShit, stageInput, gfInput, inputNoteType, sustainInput, eventVar1, eventVar2];
+        for (field in fields) if (field != null) field.hasFocus = false;
+        for (stepper in [stepperLength, stepperSectionBPM, songBpmStepper, songSpeedStepper, copyStepper, jumpStepper, shiftStepper]) {
+            if (stepper == null) continue;
+            var field:Dynamic = Reflect.field(stepper, "text_field");
+            if (field == null) field = Reflect.field(stepper, "textField");
+            if (field != null) Reflect.setProperty(field, "hasFocus", false);
+        }
+    }
+
     function keyboardFocus():Bool {
         var fields:Array<FlxInputText> = [typingShit, stageInput, gfInput, inputNoteType, sustainInput, eventVar1, eventVar2];
         for (field in fields) if (field != null && field.visible && field.hasFocus) return true;
@@ -1349,14 +1414,23 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     }
 
     override function update(elapsed:Float) {
-        if (system.StateTransition.isBusy()) {
-            super.update(elapsed);
-            return;
-        }
+        if (leaving || _file != null || system.StateTransition.isBusy()) return;
+        if (modalClosing) { modalClosing = false; return; }
         updateWaveformProgress();
         updatePlayhead();
         var panel = mouseOnPanel();
         var focus = keyboardFocus();
+        if (FlxG.keys.justPressed.ESCAPE) {
+            if (focus) clearKeyboardFocus();
+            else if (isSelecting || selectionNotes.length > 0 || selectionEvents.length > 0
+                || curSelectedNote != null || curSelectedEvents.length > 0) {
+                isSelecting = false;
+                selectionBox.visible = false;
+                clearSelection();
+                updateGrid();
+            } else if (openedFromEditorMenu) requestExit();
+            return;
+        }
         var ctrl = FlxG.keys.pressed.CONTROL;
         var shift = FlxG.keys.pressed.SHIFT;
         var mouse = FlxG.mouse.getScreenPosition();
@@ -1473,7 +1547,6 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             } else {
                 if (FlxG.keys.justPressed.SPACE) togglePlayback();
                 if (FlxG.keys.justPressed.ENTER && !enterUsedByHold) { launchPlayState(); return; }
-                if (FlxG.keys.justPressed.ESCAPE) { clearSelection(); updateGrid(); }
                 if (FlxG.keys.justPressed.BACKSPACE || FlxG.keys.justPressed.DELETE) deleteSelection();
                 if (FlxG.keys.justPressed.Q) changeNoteSustain(-1);
                 if (FlxG.keys.justPressed.E) changeNoteSustain(1);
@@ -1511,9 +1584,14 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                 if (autosaveEnabled) autosaveSong();
             }
         }
+        if (dirtyCheckDelay >= 0) {
+            dirtyCheckDelay -= elapsed;
+            if (dirtyCheckDelay <= 0) refreshDirty();
+        }
         if (statusTime > 0) statusTime -= elapsed;
         updateInterface();
         super.update(elapsed);
+        if (leaving || subState != null || _file != null) return;
         // MusicBeatState uses global stepCrochet; restore accurate editor step after its update.
         recalculateSteps();
     }
@@ -2577,11 +2655,16 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     }
 
     function launchPlayState():Void {
-        if (subState != null || FlxG.sound.music == null) return;
+        if (leaving || _file != null || subState != null || FlxG.sound.music == null) return;
+        testReturnSnapshot = snapshotSong();
+        testReturnBaseline = savedChartSnapshot;
+        testReturnFile = activeChartFile;
+        testReturnFromMenu = openedFromEditorMenu;
+        leaving = true;
         lastSection = curSection;
         if (autosaveEnabled && autosaveDelay >= 0) autosaveSong();
         autosaveDelay = -1;
-        PlayState.SONG = _song;
+        PlayState.SONG = cast Json.parse(testReturnSnapshot).song;
         var testLength = FlxG.sound.music.length;
         FlxG.sound.music.onComplete = null;
         FlxG.sound.music.stop();
@@ -2590,7 +2673,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     }
 
     function playtest():Void {
-        if (subState != null || FlxG.sound.music == null) return;
+        if (leaving || _file != null || subState != null || FlxG.sound.music == null) return;
         togglePlayback(false);
         var start = FlxG.sound.music.time;
         var fields:Array<FlxInputText> = [typingShit, stageInput, gfInput, inputNoteType, sustainInput, eventVar1, eventVar2];
@@ -2624,54 +2707,136 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 		return noteData;
 	}
 
-	function loadJson(song:String):Void
-	{
-        try {
-            var loaded = Song.loadFromJson(song.toLowerCase(), song.toLowerCase());
-            if (autosaveEnabled && autosaveDelay >= 0) autosaveSong();
-            autosaveDelay = -1;
-            PlayState.SONG = loaded;
-            FlxG.resetState();
-        } catch (e:Dynamic) {
-            showStatus("Could not reload chart");
-        }
-	}
+    /** Confirm only when the chart differs from the last successful export/load. */
+    function confirmDiscard(message:String, action:Void->Void):Void {
+        if (leaving || subState != null || _file != null || system.StateTransition.isBusy()) return;
+        clearKeyboardFocus();
+        if (!refreshDirty()) { action(); return; }
+        var wasPlaying = FlxG.sound.music.playing;
+        togglePlayback(false);
+        var oldUpdate = persistentUpdate;
+        var oldDraw = persistentDraw;
+        persistentUpdate = false;
+        persistentDraw = true;
+        openSubState(new ChartDiscardSubState(message, function(discard:Bool) {
+            persistentUpdate = oldUpdate;
+            persistentDraw = oldDraw;
+            modalClosing = true;
+            if (discard) action();
+            // Cancel (or an unsuccessful replacement) returns to the same chart.
+            if (!leaving && wasPlaying) togglePlayback(true);
+        }));
+    }
 
-	function loadAutosave():Void
-	{
-		if (FlxG.save.data.autosave == null) {
-            showStatus("No autosave found");
-            return;
+    function stopForDeparture():Void {
+        leaving = true;
+        // Discard must not overwrite the recovery slot with another autosave on exit.
+        autosaveDelay = -1;
+        if (FlxG.sound.music != null) {
+            FlxG.sound.music.onComplete = null;
+            FlxG.sound.music.stop();
         }
-        try {
-            PlayState.SONG = Song.parseJSONshit(FlxG.save.data.autosave);
-            autosaveDelay = -1;
-            FlxG.resetState();
-        } catch (e:Dynamic) {
-            showStatus("Invalid autosave");
-        }
-	}
+        if (vocals != null) vocals.stop();
+    }
+
+    function requestExit():Void {
+        if (!openedFromEditorMenu) return;
+        confirmDiscard("Leave without saving?", function() {
+            lastSection = curSection;
+            PlayState.SONG = savedChartSnapshot == null || savedChartSnapshot == ""
+                ? null : cast Json.parse(savedChartSnapshot).song;
+            stopForDeparture();
+            FlxG.mouse.visible = false;
+            FlxG.sound.playMusic(TitleState.freakyMenu);
+            system.StateTransition.switchTo(new states.editors.EditorMenuState());
+        });
+    }
+
+    function loadJson(song:String):Void {
+        confirmDiscard("Reload chart and discard your changes?", function() {
+            try {
+                // Reload the actual selected JSON, not always the Normal chart.
+                var sameSong = audioSong != null && song.toLowerCase() == audioSong.toLowerCase();
+                var choice = sameSong ? activeChartFile : ChartEditorCatalog.find(song, song);
+                var diff = sameSong && PlayState.storyDifficultyText != null && PlayState.storyDifficultyText != "" ? PlayState.storyDifficultyText : "normal";
+                var loaded = choice != null ? ChartEditorDocument.loadFile(choice)
+                    : ChartEditorDocument.load(song, Highscore.formatSong(song, diff));
+                if (!ChartEditorDocument.hasAudio(loaded)) throw "Missing instrumental";
+                PlayState.SONG = loaded;
+                PlayState.storyDifficultyText = choice != null ? choice.difficulty.toUpperCase() : diff.toUpperCase();
+                if (choice != null) PlayState.storyWeek = choice.week;
+                lastSection = 0;
+                stopForDeparture();
+                system.StateTransition.switchTo(new ChartingEditorState(false, null, choice, openedFromEditorMenu));
+            } catch (e:Dynamic) {
+                showStatus("Could not reload chart or audio");
+            }
+        });
+    }
+
+    function loadAutosave():Void {
+        var raw:String = FlxG.save.data.autosave;
+        if (raw == null || raw == "") { showStatus("No autosave found"); return; }
+        confirmDiscard("Restore autosave and discard current edits?", function() {
+            try {
+                var recovered = ChartEditorDocument.parse(raw);
+                if (!ChartEditorDocument.hasAudio(recovered)) throw "Missing instrumental";
+                var metadata:Dynamic = Json.parse(raw);
+                var info:Dynamic = Reflect.field(metadata, "editorChart");
+                var choice:ChartFile = null;
+                if (info != null) {
+                    var folder = Reflect.field(info, "folder");
+                    var file = Reflect.field(info, "file");
+                    if (Std.isOfType(folder, String) && Std.isOfType(file, String))
+                        choice = ChartEditorCatalog.find(cast folder, cast file);
+                }
+                PlayState.SONG = recovered;
+                PlayState.storyDifficultyText = choice != null ? choice.difficulty.toUpperCase() :
+                    (info != null && Std.isOfType(Reflect.field(info, "difficulty"), String)
+                        ? Std.string(Reflect.field(info, "difficulty")).toUpperCase() : "NORMAL");
+                if (choice != null) PlayState.storyWeek = choice.week;
+                lastSection = 0;
+                stopForDeparture();
+                // Recovering an autosave is not the same as exporting a chart.
+                system.StateTransition.switchTo(new ChartingEditorState(false, savedChartSnapshot, choice, openedFromEditorMenu));
+            } catch (e:Dynamic) {
+                showStatus("Invalid autosave or missing audio");
+            }
+        });
+    }
 
 	function autosaveSong():Void
 	{
-		FlxG.save.data.autosave = Json.stringify({
-			"song": _song
-		});
+        FlxG.save.data.autosave = Json.stringify({
+            "song": _song,
+            "editorChart": {
+                folder: activeChartFile != null && audioSong != null && _song.song.toLowerCase() == audioSong.toLowerCase() ? activeChartFile.folder : _song.song.toLowerCase(),
+                file: chartExportStem(),
+                difficulty: activeChartFile != null ? activeChartFile.difficulty : PlayState.storyDifficultyText
+            }
+        });
 		FlxG.save.flush();
 	}
 
+    function chartExportStem():String {
+        if (activeChartFile != null && audioSong != null && _song.song.toLowerCase() == audioSong.toLowerCase())
+            return activeChartFile.file;
+        var diff = PlayState.storyDifficultyText == null || PlayState.storyDifficultyText == "" ? "normal" : PlayState.storyDifficultyText;
+        return Highscore.formatSong(_song.song, diff);
+    }
+
 	private function saveLevel()
 	{
-        if (_file != null) return;
+        if (_file != null || leaving || subState != null) return;
         if (_song.song == null || _song.song.trim() == "") {
             showStatus("Enter a song name first");
             return;
         }
-		var json = {
-			"song": _song
-		};
-
-		var data:String = Json.stringify(json, "\t");
+        clearKeyboardFocus();
+        togglePlayback(false);
+        var json = {"song": _song};
+        var data:String = Json.stringify(json, null, "\t");
+        pendingSaveSnapshot = snapshotSong();
 
 		if ((data != null) && (data.length > 0))
 		{
@@ -2679,7 +2844,11 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 			_file.addEventListener(openfl.events.Event.COMPLETE, onSaveComplete);
 			_file.addEventListener(openfl.events.Event.CANCEL, onSaveCancel);
 			_file.addEventListener(IOErrorEvent.IO_ERROR, onSaveError);
-			_file.save(data.trim(), _song.song.toLowerCase() + ".json");
+            try {
+                _file.save(data.trim(), chartExportStem() + ".json");
+            } catch (e:Dynamic) {
+                if (_file != null) onSaveError(null);
+            }
 		}
 	}
 
@@ -2689,7 +2858,10 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 		_file.removeEventListener(openfl.events.Event.CANCEL, onSaveCancel);
 		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
 		_file = null;
-		FlxG.log.notice("Successfully saved LEVEL DATA.");
+        savedChartSnapshot = pendingSaveSnapshot;
+        pendingSaveSnapshot = null;
+        refreshDirty();
+        FlxG.log.notice("Successfully saved LEVEL DATA.");
         showStatus("Chart saved");
 	}
 
@@ -2701,11 +2873,13 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 		_file.removeEventListener(openfl.events.Event.COMPLETE, onSaveComplete);
 		_file.removeEventListener(openfl.events.Event.CANCEL, onSaveCancel);
 		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
-		_file = null;
-	}
+        _file = null;
+        pendingSaveSnapshot = null;
+        showStatus("Save cancelled");
+    }
 
-	/**
-	 * Called if there is an error while saving the gameplay recording.
+    /**
+     * Called if there is an error while saving the gameplay recording.
 	 */
 	function onSaveError(_):Void
 	{
@@ -2713,10 +2887,17 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 		_file.removeEventListener(openfl.events.Event.CANCEL, onSaveCancel);
 		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
 		_file = null;
-		FlxG.log.error("Problem saving Level data");
+        pendingSaveSnapshot = null;
+        FlxG.log.error("Problem saving Level data");
         showStatus("Could not save chart");
 	}
     override public function destroy():Void {
+        if (_file != null) {
+            _file.removeEventListener(openfl.events.Event.COMPLETE, onSaveComplete);
+            _file.removeEventListener(openfl.events.Event.CANCEL, onSaveCancel);
+            _file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
+            _file = null;
+        }
         if (subState != null && Std.isOfType(subState, ChartPreviewSubState)) {
             var preview:ChartPreviewSubState = cast subState;
             preview.stopAudio();
