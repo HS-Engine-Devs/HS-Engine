@@ -159,7 +159,7 @@ class StoryMenuState extends MusicBeatState
 		add(scoreText);
 		add(txtWeekTitle);
 
-		updateText();
+		// changeWeek sets the difficulty list and refreshes the track list.
 		changeWeek();
 		changeDifficulty();
 
@@ -330,6 +330,8 @@ class StoryMenuState extends MusicBeatState
 			CoolUtil.songDifficulties = CoolUtil.defaultDifficulties;
 		}
 
+		// Different weeks can expose different numbers of difficulties.
+		curDifficulty = Std.int(Math.max(0, Math.min(curDifficulty, CoolUtil.songDifficulties.length - 1)));
 		var diff:String = CoolUtil.songDifficulties[curDifficulty].toLowerCase().trim();
 		sprDifficulty.changeDiff(diff);
 
