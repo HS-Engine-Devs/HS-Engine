@@ -159,7 +159,7 @@ class StoryMenuState extends MusicBeatState
 		add(scoreText);
 		add(txtWeekTitle);
 
-		// changeWeek sets the difficulty list and refreshes the track list.
+		updateText();
 		changeWeek();
 		changeDifficulty();
 
