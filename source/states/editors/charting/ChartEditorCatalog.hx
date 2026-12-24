@@ -90,36 +90,10 @@ class ChartEditorCatalog {
         }
         #end
 
-        // Embedded asset IDs and unpacked desktop assets are both supported.
-        try {
-            for (id in Assets.list()) {
-                var path = id.replace("\\", "/");
-                var start = path.toLowerCase().indexOf("data/charts/");
-                if (start < 0 || !path.toLowerCase().endsWith(".json")) continue;
-                var parts = path.substr(start + "data/charts/".length).split("/");
-                if (parts.length == 2) addChart(parts[0], parts[1], "BASE GAME", id, true);
-            }
-        } catch (e:Dynamic) {
-            Logger.log("Chart catalog: could not list embedded assets: " + e);
+        for (entry in system.AssetCatalog.baseFiles("data/charts",["json"],true)) {
+            var parts=entry.relative.split("/");
+            if (parts.length==2) addChart(parts[0],parts[1],entry.source,entry.path,entry.embedded);
         }
-        #if sys
-        try {
-            var root = "assets/data/charts";
-            if (sys.FileSystem.exists(root) && sys.FileSystem.isDirectory(root)) {
-                for (folder in sys.FileSystem.readDirectory(root)) {
-                    var dir = Path.join([root, folder]);
-                    if (!sys.FileSystem.isDirectory(dir)) continue;
-                    for (file in sys.FileSystem.readDirectory(dir)) {
-                        var path = Path.join([dir, file]);
-                        if (file.toLowerCase().endsWith(".json") && !sys.FileSystem.isDirectory(path))
-                            addChart(folder, file, "BASE GAME", path, false);
-                    }
-                }
-            }
-        } catch (e:Dynamic) {
-            Logger.log("Chart catalog: could not scan base charts: " + e);
-        }
-        #end
 
         var result = [for (entry in entries) if (entry.charts.length > 0) entry];
         result.sort(function(a,b) return Reflect.compare(a.folder.toLowerCase(), b.folder.toLowerCase()));

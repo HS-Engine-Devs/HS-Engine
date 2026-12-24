@@ -448,28 +448,24 @@ class WeekEditorState extends MusicBeatState {
 
     function scanWeeks():Void {
         installed = [];
-        try {
-            var root:Dynamic = haxe.Json.parse(Assets.getText(Paths.json("weeks/weeks")));
-            if (Std.isOfType(Reflect.field(root,"weeks"),Array)) {
-                var entries:Array<Dynamic> = cast Reflect.field(root,"weeks");
-                for (i in 0...entries.length) addInstalled(entries[i],"week"+(i+1),"BASE GAME");
-            }
-        } catch (e:Dynamic) {Logger.log("Week Editor: base list unavailable: "+e);}
-        #if sys
-        for (mod in ModPaths.getModFolders()) if (mod.enabled) {
-            var folder = ModPaths.modPath(mod.folder,"data/weeks");
-            if (!ModPaths.isDirectory(folder)) continue;
-            for (name in ModPaths.readDirectory(folder)) if (name.toLowerCase().endsWith(".json")) {
-                var path = ModPaths.modPath(mod.folder,"data/weeks/"+name);
-                if (ModPaths.isDirectory(path)) continue;
-                try {
-                    var raw:Dynamic = haxe.Json.parse(ModPaths.readContent(path));
-                    if (Reflect.field(raw,"weeks") == null)
-                        addInstalled(raw,name.substr(0,name.length-5),mod.folder);
-                } catch (e:Dynamic) {Logger.log("Week Editor: invalid week "+name+": "+e);}
-            }
+        var baseFiles=system.AssetCatalog.baseFiles("data/weeks",["json"]);
+        for (file in baseFiles) {
+            try {
+                var raw:Dynamic=haxe.Json.parse(system.AssetCatalog.readText(file.path));
+                var weekList:Dynamic=Reflect.field(raw,"weeks");
+                if (Std.isOfType(weekList,Array)) {
+                    var entries:Array<Dynamic>=cast weekList;
+                    for (i in 0...entries.length) addInstalled(entries[i],"week"+(i+1),file.source);
+                } else addInstalled(raw,file.relative.substr(0,file.relative.length-5),file.source);
+            } catch (e:Dynamic) {Logger.warn("Week Editor: invalid base week "+file.path+": "+e);}
         }
-        #end
+        for (file in system.AssetCatalog.modFiles("data/weeks",["json"])) {
+            try {
+                var raw:Dynamic=haxe.Json.parse(system.AssetCatalog.readText(file.path));
+                if (Reflect.field(raw,"weeks")==null)
+                    addInstalled(raw,file.relative.substr(0,file.relative.length-5),file.source);
+            } catch (e:Dynamic) {Logger.warn("Week Editor: invalid mod week "+file.path+": "+e);}
+        }
         selectedEntry = -1;
         if (weekFile != null)
             for (i in 0...installed.length)
@@ -776,12 +772,9 @@ class WeekEditorState extends MusicBeatState {
         #if sys
         if (ModPaths.exists(ModPaths.modFolder(relative))) return true;
         #end
-        var path = Paths.file(relative,relative.endsWith(".png") ? IMAGE : TEXT);
-        if (Assets.exists(path)) return true;
-        #if sys
-        if (sys.FileSystem.exists(path)) return true;
-        #end
-        return false;
+        var type:openfl.utils.AssetType=relative.endsWith(".png") ? IMAGE : TEXT;
+        return system.AssetCatalog.exists(Paths.file(relative,type),type)
+            || system.AssetCatalog.basePath(relative,null,type)!=null;
     }
 
     function loadPortraitForRole(i:Int):Void {
@@ -790,18 +783,8 @@ class WeekEditorState extends MusicBeatState {
         var available = false;
         if (id != "" && safeId(id,true)) {
             try {
-                var raw:String = null;
-                #if sys
-                var path = ModPaths.data("weeks/characters/"+id);
-                if (ModPaths.exists(path)) raw=ModPaths.readContent(path);
-                #end
-                if (raw == null) {
-                    var path = Paths.json("weeks/characters/"+id);
-                    if (Assets.exists(path)) raw=Assets.getText(path);
-                    #if sys
-                    else if (sys.FileSystem.exists(path)) raw=sys.io.File.getContent(path);
-                    #end
-                }
+                var path=system.AssetCatalog.dataPath("weeks/characters/"+id+".json",true);
+                var raw:String=path==null ? null : system.AssetCatalog.readText(path);
                 if (raw != null) {data=normalizePortrait(haxe.Json.parse(raw)); available=true;}
             } catch (e:Dynamic) {Logger.log("Week Editor portrait "+id+": "+e);}
         }
@@ -861,7 +844,7 @@ class WeekEditorState extends MusicBeatState {
     function getPortraitAtlas(data:MenuChar):FlxAtlasFrames {
         if (!safeId(data.spritePath,true)) throw "Invalid sprite path";
         // MenuCharacter itself uses Sparrow XML, so preview the same format.
-        var atlas=Paths.getSparrowAtlas("week-characters/"+data.spritePath);
+        var atlas=system.StageAssets.atlas("week-characters/"+data.spritePath);
         if (atlas == null || atlas.frames.length==0) throw "Missing portrait atlas: "+data.spritePath;
         return atlas;
     }
@@ -1034,7 +1017,7 @@ class WeekEditorState extends MusicBeatState {
             previewArtMissing.visible=true;
             try {
                 if (!safeId(weekFile.texture,true) || !assetExists("images/"+key+".png")) throw "missing";
-                previewArt.loadGraphic(Paths.image(key));
+                previewArt.loadGraphic(system.StageAssets.graphic(key));
                 var ratio=Math.min((centerW-30)/previewArt.frameWidth,42/previewArt.frameHeight);
                 previewArt.setGraphicSize(Std.int(Math.max(1,previewArt.frameWidth*ratio)),Std.int(Math.max(1,previewArt.frameHeight*ratio)));
                 previewArt.updateHitbox();

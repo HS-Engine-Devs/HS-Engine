@@ -182,7 +182,7 @@ class EditorMenuState extends MusicBeatState
     {
         if (leaving || system.StateTransition.isBusy()) return;
 
-        if (controls.BACK) { requestExit(); return; }
+        if (FlxG.keys.justPressed.ESCAPE || controls.BACK) { requestExit(); return; }
         if (controls.LEFT_P || controls.RIGHT_P) selectCard(curSelected ^ 1);
         if (controls.UP_P || controls.DOWN_P) selectCard((curSelected + 2) % 4);
 

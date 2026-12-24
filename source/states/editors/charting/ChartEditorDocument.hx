@@ -36,24 +36,12 @@ class ChartEditorDocument
         var key = name.trim().toLowerCase();
         if (key == "") throw "Empty song name";
         var path = "charts/" + key + "/" + (file == null ? key : file.toLowerCase());
-        var raw:String = null;
-        #if sys
-        var modPath = ModPaths.data(path);
-        if (ModPaths.exists(modPath)) raw = ModPaths.readContent(modPath);
-        if (raw == null && sys.FileSystem.exists(Paths.json(path)))
-            raw = sys.io.File.getContent(Paths.json(path));
-        #end
-        if (raw == null) raw = lime.utils.Assets.getText(Paths.json(path));
-        return decodeChart(raw);
+        var resolved=system.AssetCatalog.dataPath(path+".json",true);
+        return decodeChart(system.AssetCatalog.readText(resolved));
     }
 
     public static function loadFile(choice:ChartFile):SwagSong {
-        var raw:String = null;
-        #if sys
-        if (!choice.asset) raw = ModPaths.readContent(choice.path);
-        #end
-        if (raw == null) raw = Assets.getText(choice.path);
-        return decodeChart(raw);
+        return decodeChart(system.AssetCatalog.readText(choice.path));
     }
 
     static function decodeChart(raw:String):SwagSong {

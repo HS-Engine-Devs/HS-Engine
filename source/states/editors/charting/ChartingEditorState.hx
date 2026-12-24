@@ -490,44 +490,34 @@ class ChartingEditorState extends MusicBeatState
 			}
 		}
 
-		#if sys
-		for (modFolder in ModPaths.getModFolders()) {
-			if (modFolder.enabled) {
-				var modFolderPath = ModPaths.modPath(modFolder.folder, 'data/events');
-				if (ModPaths.isDirectory(modFolderPath)) {
-					for (eventJson in ModPaths.readDirectory(modFolderPath)) {
-						if (eventJson != null && eventJson.endsWith('.json')) {
-							var jsonContent = ModPaths.readContent(ModPaths.modPath(modFolder.folder, 'data/events/' + eventJson));
-							var parsedData:Dynamic = haxe.Json.parse(jsonContent);
-							if (Std.isOfType(parsedData, Array)) {
-								var eventArray:Array<Dynamic> = cast parsedData;
-								for (event in eventArray) {
-									var eventData:EventListData = {
-										eventName: event.eventName,
-										var1Hint: event.var1Hint,
-										var2Hint: event.var2Hint,
-										info: event.info
-									};
-									events.push(eventData);
-									eventNames.push(eventData.eventName);
-								}
-							} else {
-								var event = parsedData;
-								var eventData:EventListData = {
-									eventName: event.eventName,
-									var1Hint: event.var1Hint,
-									var2Hint: event.var2Hint,
-									info: event.info
-								};
-								events.push(eventData);
-								eventNames.push(eventData.eventName);
-							}
-						}
-					}
-				}
-			}
-		}
-		#end
+		var eventFiles=system.AssetCatalog.modFiles("data/events",["json"],true)
+            .concat(system.AssetCatalog.baseFiles("data/events",["json"],true));
+        var seenFiles:Map<String,Bool>=new Map();
+        for (file in eventFiles) {
+            if (seenFiles.exists(file.relative)) continue;
+            seenFiles.set(file.relative,true);
+            try {
+                var parsedData:Dynamic=haxe.Json.parse(system.AssetCatalog.readText(file.path));
+                var eventArray:Array<Dynamic>;
+                if (Std.isOfType(parsedData, Array)) {
+                    eventArray=cast parsedData;
+                } else {
+                    eventArray=[parsedData];
+                }
+                for (event in eventArray) {
+                    var name:Dynamic=Reflect.field(event,"eventName");
+                    if (!Std.isOfType(name,String) || name=="") continue;
+                    var eventData:EventListData={
+                        eventName:cast name,
+                        var1Hint:Reflect.field(event,"var1Hint"),
+                        var2Hint:Reflect.field(event,"var2Hint"),
+                        info:Reflect.field(event,"info")
+                    };
+                    events.push(eventData);
+                    eventNames.push(eventData.eventName);
+                }
+            } catch (e:Dynamic) {Logger.warn("Chart editor event "+file.path+": "+e);}
+        }
 
         var half = Std.int((panelW - 44) / 2);
         eventVar1 = ChartEditorTheme.input(16, 136, panelW - 32);
@@ -701,37 +691,23 @@ class ChartingEditorState extends MusicBeatState
         tab.add(songBpmStepper);
         tab.add(songSpeedStepper);
 
-		#if sys
- 		var directories:Array<String> = [ModPaths.modFolder('data/characters/'), Paths.getPreloadPath('data/characters/')];
- 		#else
- 		var directories:Array<String> = [Paths.getPreloadPath('data/characters/')];
- 		#end
-
- 		var tempMap:Map<String, Bool> = new Map<String, Bool>();
- 		var characters:Array<String> = CoolUtil.coolTextFile(Paths.txt('characterList'));
-
- 		for (i in 0...characters.length) {
- 			tempMap.set(characters[i], true);
- 		}
-
- 		#if sys
- 		for (i in 0...directories.length) {
- 			var directory:String = directories[i];
-			if(ModPaths.isDirectory(directory)) {
-				for (file in ModPaths.readDirectory(directory)) {
-					var path = directory + (directory.endsWith('/') ? '' : '/') + file;
-					if (!ModPaths.isDirectory(path) && file.endsWith('.json')) {
- 						var charToCheck:String = file.substr(0, file.length - 5);
- 						if(!charToCheck.endsWith('-dead') && !tempMap.exists(charToCheck)) {
- 							tempMap.set(charToCheck, true);
- 							characters.push(charToCheck);
- 						}
- 					}
- 				}
- 			}
- 		}
- 		#end
-
+		var tempMap:Map<String,Bool>=new Map();
+        var characters:Array<String>=[];
+        try {
+            for (name in CoolUtil.coolTextFile(Paths.txt("characterList"))) if (name!="" && !tempMap.exists(name)) {
+                characters.push(name);
+                tempMap.set(name,true);
+            }
+        } catch (_:Dynamic) {}
+        var characterFiles=system.AssetCatalog.modFiles("data/characters",["json","txt"],true)
+            .concat(system.AssetCatalog.baseFiles("data/characters",["json","txt"],true));
+        for (entry in characterFiles) {
+            var ext=haxe.io.Path.extension(entry.relative);
+            var id=entry.relative.substr(0,entry.relative.length-ext.length-1);
+            if (id=="github-moment" || id.endsWith("-dead") || tempMap.exists(id)) continue;
+            tempMap.set(id,true);
+            characters.push(id);
+        }
 
         if (characters.length == 0) characters = [_song.player1, _song.player2];
         tab.add(ChartEditorTheme.caption(16, 222, half, "PLAYER"));
@@ -1710,24 +1686,13 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 
 	function loadHealthIconFromCharacter(char:String) {
         if (iconCache.exists(char)) return iconCache.get(char);
-        var rawJson = null;
-
-        #if sys
-        var moddyFile:String = ModPaths.data("characters/" + char);
-		if(ModPaths.exists(moddyFile)) {
-			rawJson = ModPaths.readContent(moddyFile);
+        var path=system.AssetCatalog.dataPath("characters/"+char+".json",true);
+        if (path==null) {
+            iconCache.set(char,char);
+            return char;
         }
-        #end
-
-        if(rawJson == null) {
-            #if sys
-            rawJson = sys.io.File.getContent(Paths.json("characters/" + char));
-            #else
-            rawJson = Assets.getText(Paths.json("characters/" + char));
-            #end
-        }
-
-        var json:game.Character.CharJson = cast Json.parse(rawJson);
+        var rawJson=system.AssetCatalog.readText(path);
+        var json:game.Character.CharJson=cast Json.parse(rawJson);
         iconCache.set(char, json.healthIcon);
         return json.healthIcon;
     }

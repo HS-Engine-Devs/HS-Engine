@@ -106,27 +106,13 @@ class Character extends FlxSprite
     }
 
     public function loadCharacterJson(character:String) {
-		#if sys
-		var path:String = ModPaths.data("characters/" + character);
-		if (!ModPaths.exists(path))
-			path = Paths.json("characters/" + character);
-		if (!ModPaths.exists(path))
-			path = ModPaths.modFolder("data/characters/" + character + ".txt");
-		if (!ModPaths.exists(path))
-			path = Paths.txt("characters/" + character);
-		if (!ModPaths.exists(path))
-			path = Paths.json("characters/bf");
-		var rawJson:String = ModPaths.readContent(path);
-		#else
-		var path:String = Paths.json("characters/" + character);
-		if (!Assets.exists(path))
-			path = Paths.json("characters/bf");
-		if (!Assets.exists(path))
-			path = Paths.txt("characters/" + character);
-		var rawJson = Assets.getText(path);
-		#end
+		var path=system.AssetCatalog.dataPath("characters/"+character+".json",true);
+        if (path==null) path=system.AssetCatalog.dataPath("characters/"+character+".txt",true);
+        if (path==null) path=system.AssetCatalog.dataPath("characters/bf.json",true);
+        if (path==null) path=system.AssetCatalog.dataPath("characters/bf.txt",true);
+        var rawJson:String=system.AssetCatalog.readText(path);
 
-		var json:CharJson;
+        var json:CharJson;
         rawJson = AdobeAtlasLayout.stripBom(rawJson).trim();
 		if (rawJson.startsWith("{"))
 			json = cast Json.parse(rawJson);
@@ -272,7 +258,7 @@ class Character extends FlxSprite
 			return Paths.getPackerAtlas(key, "shared");
 		if (Assets.exists(Paths.file("images/" + key + ".txt", TEXT)))
 			return Paths.getPackerAtlas(key);
-		return Paths.getSparrowAtlas(key);
+		return system.StageAssets.atlas(key);
 	}
 
 	public static function parseTxt(rawTxt:String):CharJson {

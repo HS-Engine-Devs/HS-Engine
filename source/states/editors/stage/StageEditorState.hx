@@ -23,6 +23,8 @@ import system.StageDocument.StageData;
 import system.StageDocument.StageObject;
 import system.StageDocument.StageAnimation;
 import system.Stage;
+import system.AssetCatalog;
+import system.StageAssets;
 using StringTools;
 
 private typedef StageEntry = {
@@ -256,7 +258,7 @@ class StageEditorState extends MusicBeatState {
         gridButton = button(viewX+205,bottomY-33,94,27,"Grid ON",function() {
             grid.visible = !grid.visible; gridButton.label.text = grid.visible ? "Grid ON" : "Grid OFF";
         },uiRoot);
-        label(viewX+307,bottomY-28,viewW-310,"Space+drag: pan",uiRoot,11,Theme.MUTED);
+        label(viewX+307,bottomY-28,viewW-310,"IJKL / Space+drag  Q/E: zoom",uiRoot,11,Theme.MUTED);
 
         box(rightX,70,rightW,bottomY-70,uiRoot);
         var names = ["Object","Stage","Animation"];
@@ -454,6 +456,8 @@ class StageEditorState extends MusicBeatState {
         } catch (e:Dynamic) {
             previewErrors.set(i,Std.string(e));
             Logger.warn("Stage preview: "+obj.name+" | "+e);
+            var stack=haxe.CallStack.toString(haxe.CallStack.exceptionStack());
+            if (stack!=null && stack!="") Logger.debug(stack);
             var s=new FlxSprite().makeGraphic(110,70,0xFFE66881);
             s.setPosition(obj.position[0],obj.position[1]);
             s.scrollFactor.set(obj.scrollFactorX==null ? obj.scrollFactor : obj.scrollFactorX,
@@ -664,7 +668,8 @@ class StageEditorState extends MusicBeatState {
                     else {Stage.applyTransform(sprites[selected],o);reorderLayers();}
                 case 1:
                     var id=required("stageID");
-                    if (!(~/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.match(id))) throw "Use a simple stage ID without folders";
+                    if (!AssetCatalog.validRelative(id) || !(~/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.match(id)))
+                        throw "Use a valid stage ID (folder/name is allowed)";
                     var zoom=readNumber("defaultZoom",0.05,10);
                     var ids=[for (i in 0...3) required("char"+i)];
                     var positions=[for (i in 0...3) [readNumber("roleX"+i),readNumber("roleY"+i)]];
@@ -904,33 +909,24 @@ class StageEditorState extends MusicBeatState {
 
     function newStage():Void installDocument(StageDocument.blank(),"new-stage","New stage",null);
     function catalog():Array<StageEntry> {
-        var result:Array<StageEntry>=[];
-        #if sys
-        var seen:Map<String,Bool>=new Map();
-        for (mod in ModPaths.getModFolders()) if (mod.enabled) {
-            var dir=ModPaths.modPath(mod.folder,"data/stages");
-            if (!ModPaths.isDirectory(dir)) continue;
-            try {
-                for (file in ModPaths.readDirectory(dir)) {
-                    var lower=file.toLowerCase();
-                    if (!lower.endsWith(".json") && !lower.endsWith(".hx")) continue;
-                    var id=file.substr(0,file.length-(lower.endsWith(".json")?5:3));
-                    if (seen.exists(id)) continue;
-                    seen.set(id,true);
-                    var json=ModPaths.data("stages/"+id);
-                    var script=ModPaths.script("data/stages/"+id);
-                    // Show exactly the resolution used by gameplay, including ZIP mods.
-                    var source=mod.folder;
-                    var path=json!=null ? json : script;
-                    if (path!=null) for (candidate in ModPaths.getModFolders()) if (candidate.enabled) {
-                        var exact=ModPaths.modPath(candidate.folder,"data/stages/"+id+(json!=null?".json":".hx"));
-                        if (path==exact) {source=candidate.folder;break;}
-                    }
-                    if (json!=null || script!=null) result.push({id:id,source:source,json:json,script:script});
-                }
-            } catch (e:Dynamic) {Logger.warn("Stage catalog "+mod.folder+": "+e);}
+        var found:Map<String,StageEntry>=new Map();
+        var all=AssetCatalog.modFiles("data/stages",["json","hx"],true)
+            .concat(AssetCatalog.baseFiles("data/stages",["json","hx"],true));
+        // Mods come first, then preload/shared/other libraries, like StageAssets.
+        for (file in all) {
+            var ext=haxe.io.Path.extension(file.relative);
+            var id=file.relative.substr(0,file.relative.length-ext.length-1);
+            var entry=found.get(id);
+            if (entry==null) {
+                entry={id:id,source:file.source,json:null,script:null};
+                found.set(id,entry);
+            }
+            if (ext.toLowerCase()=="json" && entry.json==null) {
+                entry.json=file.path;
+                entry.source=file.source;
+            } else if (ext.toLowerCase()=="hx" && entry.script==null) entry.script=file.path;
         }
-        #end
+        var result=[for (entry in found) entry];
         result.sort(function(a,b) return Reflect.compare(a.id.toLowerCase(),b.id.toLowerCase()));
         return result;
     }
@@ -942,7 +938,7 @@ class StageEditorState extends MusicBeatState {
         var y=Std.int((FlxG.height-504)/2);
         box(x,y,w,504,browser);
         browserTitle=label(x+16,y+12,w-32,"OPEN STAGE",browser,20);
-        browserHint=label(x+16,y+46,w-32,"Search enabled mods / folders / ZIP archives",browser,12,Theme.MUTED);
+        browserHint=label(x+16,y+46,w-32,"Search assets / enabled mods / ZIP archives",browser,12,Theme.MUTED);
         browserSearch=hud(Theme.input(x+16,y+66,w-32,"",15),browser);
         for (i in 0...9) {
             var row=i;
@@ -960,13 +956,17 @@ class StageEditorState extends MusicBeatState {
         browserInfo=label(x+16,y+409,w-32,"",browser,12,Theme.MUTED);
         button(x+16,y+449,100,33,"Previous",function(){browserPage-=9;renderBrowser();},browser);
         button(x+122,y+449,100,33,"Next",function(){browserPage+=9;renderBrowser();},browser);
+        button(x+228,y+449,104,33,"Refresh",function(){
+            if (imageBrowser) {cachedImages=null;openImages();}
+            else openBrowser();
+        },browser);
         button(x+w-120,y+449,104,33,"Cancel",closeBrowser,browser);
         browser.visible=browser.active=false;
     }
     function openBrowser():Void {
         imageBrowser=false;
         browserTitle.text="OPEN STAGE";
-        browserHint.text="Search enabled mods / folders / ZIP archives";
+        browserHint.text="Search assets / enabled mods / ZIP archives";
         showBrowser(catalog());
     }
 
@@ -974,42 +974,30 @@ class StageEditorState extends MusicBeatState {
         if (current()==null) return;
         imageBrowser=true;
         browserTitle.text="CHOOSE IMAGE";
-        browserHint.text="PNG assets from active mods and preload";
+        browserHint.text="PNG assets / libraries / active mods / ZIP";
         if (cachedImages!=null) {showBrowser(cachedImages);return;}
         var found:Array<StageEntry>=[];
         var seen:Map<String,Bool>=new Map();
-        #if sys
-        for (mod in ModPaths.getModFolders()) if (mod.enabled)
-            scanImages(mod.folder,"",0,found,seen);
-        #end
-        for (path in openfl.utils.Assets.list(openfl.utils.AssetType.IMAGE)) {
-            if (!path.startsWith("assets/images/") || !path.toLowerCase().endsWith(".png")) continue;
-            var id=path.substr("assets/images/".length,path.length-"assets/images/".length-4);
-            if (!seen.exists(id)) {seen.set(id,true);found.push({id:id,source:"preload",json:null,script:null});}
+        for (entry in AssetCatalog.modFiles("images",["png"],true)) {
+            var id=entry.relative.substr(0,entry.relative.length-4);
+            if (!seen.exists(id)) {
+                seen.set(id,true);
+                found.push({id:id,source:entry.source,json:null,script:null});
+            }
+        }
+        for (entry in AssetCatalog.baseFiles("images",["png"],true)) {
+            // Explicit library keys keep previews and gameplay in sync even
+            // when a mod or another asset library contains the same filename.
+            var id=entry.library+":"+entry.relative.substr(0,entry.relative.length-4);
+            if (!seen.exists(id)) {
+                seen.set(id,true);
+                found.push({id:id,source:entry.source,json:null,script:null});
+            }
         }
         found.sort(function(a,b) return Reflect.compare(a.id.toLowerCase(),b.id.toLowerCase()));
         cachedImages=found;
         showBrowser(found);
     }
-    #if sys
-    function scanImages(mod:String,relative:String,depth:Int,found:Array<StageEntry>,seen:Map<String,Bool>):Void {
-        if (depth>12 || found.length>=15000) return;
-        var path=ModPaths.modPath(mod,"images"+(relative=="" ? "" : "/"+relative));
-        if (!ModPaths.isDirectory(path)) return;
-        try {
-            for (file in ModPaths.readDirectory(path)) {
-                if (found.length>=15000) break;
-                var r=relative=="" ? file : relative+"/"+file;
-                var full=ModPaths.modPath(mod,"images/"+r);
-                if (ModPaths.isDirectory(full)) scanImages(mod,r,depth+1,found,seen);
-                else if (file.toLowerCase().endsWith(".png")) {
-                    var id=r.substr(0,r.length-4);
-                    if (!seen.exists(id)) {seen.set(id,true);found.push({id:id,source:mod,json:null,script:null});}
-                }
-            }
-        } catch(e:Dynamic) {Logger.warn("Image catalog "+path+": "+e);}
-    }
-    #end
     function showBrowser(items:Array<StageEntry>):Void {
         clearFocus();entries=items;browserPage=0;browserQuery="";browserSearch.text="";
         filterBrowser();
@@ -1034,16 +1022,50 @@ class StageEditorState extends MusicBeatState {
                     short(e.id,32)+"  |  "+short(e.source,20)+"  |  "+(e.json==null ? "SCRIPT" : e.script==null ? "JSON" : "JSON + HX");
             }
         }
-        browserInfo.text=filtered.length==0 ? (imageBrowser ? "No images found." : "No stages found. Enable a mod or import JSON.") : filtered.length+(imageBrowser ? " images | " : " stages | ")+(browserPage+1)+" - "+Std.int(Math.min(filtered.length,browserPage+browserRows.length));
+        browserInfo.text=filtered.length==0 ? (imageBrowser ? "No images found." : "No stages found in assets or active mods.") : filtered.length+(imageBrowser ? " images | " : " stages | ")+(browserPage+1)+" - "+Std.int(Math.min(filtered.length,browserPage+browserRows.length));
     }
-    function openEntry(e:StageEntry):Void {
-        #if sys
+    function reportLoadError(phase:String,error:Dynamic):Void {
+        // Capture the exception stack before another UI/log operation runs.
+        var stack=haxe.CallStack.toString(haxe.CallStack.exceptionStack());
+        message(phase+": "+Std.string(error),true);
+        if (stack!=null && stack!="") Logger.error("Stage editor / "+phase+"\n"+stack);
+    }
+
+    function installLoadedDocument(next:StageData,id:String,source:String,script:String):Bool {
         try {
-            var next=e.json==null ? StageDocument.blank() : StageDocument.parse(ModPaths.readContent(e.json));
-            installDocument(next,e.id,e.source,e.script);
-            if (e.json==null) message("Script-only stage: empty JSON workspace. Existing .hx is not edited.",true);
-        } catch (err:Dynamic) {message("Cannot open "+e.id+": "+err,true);}
-        #end
+            installDocument(next,id,source,script);
+            return true;
+        } catch (e:Dynamic) {
+            reportLoadError("Stage preview failed ("+id+")",e);
+            return false;
+        }
+    }
+
+    function loadJSON(text:String,id:String,source:String,script:String):Bool {
+        var next:StageData;
+        try {
+            next=StageDocument.parse(text);
+        } catch (e:Dynamic) {
+            reportLoadError("Invalid stage JSON ("+id+")",e);
+            return false;
+        }
+        return installLoadedDocument(next,id,source,script);
+    }
+
+    function openEntry(e:StageEntry):Void {
+        if (e.json==null) {
+            if (installLoadedDocument(StageDocument.blank(),e.id,e.source,e.script))
+                message("Script-only stage: empty JSON workspace. Existing .hx is not edited.",true);
+            return;
+        }
+        var content:String;
+        try {
+            content=AssetCatalog.readText(e.json);
+        } catch (err:Dynamic) {
+            reportLoadError("Cannot read "+e.id,err);
+            return;
+        }
+        loadJSON(content,e.id,e.source,e.script);
     }
 
     function buildConfirm():Void {
@@ -1090,7 +1112,7 @@ class StageEditorState extends MusicBeatState {
         _file.addEventListener(Event.CANCEL,onFileCancel);
         _file.addEventListener(IOErrorEvent.IO_ERROR,onFileError);
         uiRoot.active=false;
-        try {_file.save(StageDocument.stringify(data,true),stageID+".json");}
+        try {_file.save(StageDocument.stringify(data,true),stageID.split("/").pop()+".json");}
         catch(e:Dynamic){cleanFile();message("Save failed: "+e,true);}
     }
     function importFile():Void {
@@ -1107,18 +1129,33 @@ class StageEditorState extends MusicBeatState {
         try {_file.load();}catch(e:Dynamic){cleanFile();message("Import failed: "+e,true);}
     }
     function onLoadComplete(_:Event):Void {
+        // File read, JSON validation and preview creation are separate phases.
+        // This lets the logger report the actual failing operation.
+        if (_file==null) return;
+        var id:String="imported-stage";
+        var content:String;
         try {
-            var id=haxe.io.Path.withoutExtension(_file.name);
-            id=~/[^A-Za-z0-9_.-]/g.replace(id,"-");
-            if (id=="" || id=="." || id=="..") id="imported-stage";
-            _file.data.position=0;
-            var next=StageDocument.parse(_file.data.readUTFBytes(_file.data.length));
-            cleanFile();installDocument(next,id,"Imported JSON",null);
-        } catch(e:Dynamic){cleanFile();message("Invalid stage JSON: "+e,true);}
+            var filename:String=_file.name;
+            if (filename!=null && filename!="") {
+                id=haxe.io.Path.withoutExtension(filename);
+                id=~/[^A-Za-z0-9_.-]/g.replace(id,"-");
+                if (id=="" || id=="." || id=="..") id="imported-stage";
+            }
+            var bytes=_file.data;
+            if (bytes==null) throw "File has no data";
+            bytes.position=0;
+            content=bytes.readUTFBytes(bytes.length);
+        } catch (e:Dynamic) {
+            reportLoadError("Cannot read stage file",e);
+            cleanFile();
+            return;
+        }
+        cleanFile();
+        loadJSON(content,id,"Imported JSON",null);
     }
     function onSaveComplete(_:Event):Void {
         saved=saveSnapshot;cleanFile();refreshTitle();
-        message("JSON saved. Install in mods/<mod>/data/stages/; chart stage = "+stageID);
+        message("JSON saved. Install in assets/data/stages/ or mods/<mod>/data/stages/; chart stage = "+stageID);
     }
     function onFileCancel(_:Event):Void {cleanFile();message("File dialog cancelled");}
     function onFileError(_:IOErrorEvent):Void {cleanFile();message("File operation failed",true);}
@@ -1180,6 +1217,17 @@ class StageEditorState extends MusicBeatState {
             if (FlxG.keys.justPressed.Y) redo();
             if (FlxG.keys.justPressed.D) duplicateObject();
         } else {
+            // Match Character Editor navigation. Move the viewport only; the
+            // stage document, selected sprite and undo history stay unchanged.
+            // Text inputs, modal dialogs and mouse dragging are handled above.
+            var cameraSpeed=400*elapsed/camGame.zoom*(FlxG.keys.pressed.SHIFT ? 3 : 1);
+            if (FlxG.keys.pressed.I) camGame.scroll.y-=cameraSpeed;
+            if (FlxG.keys.pressed.K) camGame.scroll.y+=cameraSpeed;
+            if (FlxG.keys.pressed.J) camGame.scroll.x-=cameraSpeed;
+            if (FlxG.keys.pressed.L) camGame.scroll.x+=cameraSpeed;
+            // Continuous, FPS-independent zoom, matching Character Editor.
+            if (FlxG.keys.pressed.Q) setZoom(camGame.zoom*Math.pow(0.45,elapsed));
+            if (FlxG.keys.pressed.E) setZoom(camGame.zoom*Math.pow(2.2,elapsed));
             if (FlxG.keys.justPressed.DELETE) deleteObject();
             if (FlxG.keys.justPressed.F) focusSelected();
             if (FlxG.keys.justPressed.ENTER) apply();

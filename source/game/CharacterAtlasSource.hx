@@ -34,21 +34,21 @@ class CharacterAtlasSource {
         var root = Paths.getPreloadPath(relative);
         if (exists(root + "/Animation.json")) return root;
         #end
+        var match=system.AssetCatalog.basePath(relative+"/Animation.json",null,openfl.utils.AssetType.TEXT);
+        if (match!=null) {
+            var disk=system.AssetCatalog.diskPath(match);
+            if (disk!=null) match=disk;
+            return match.substr(0,match.length-"/Animation.json".length);
+        }
         return null;
     }
 
     public static function exists(path:String):Bool {
-        #if sys
-        if (ModPaths.exists(path)) return true;
-        #end
-        return Assets.exists(path);
+        return system.AssetCatalog.exists(path);
     }
 
     static function readRaw(path:String):String {
-        #if sys
-        if (ModPaths.exists(path)) return ModPaths.readContent(path);
-        #end
-        return Assets.getText(path);
+        return system.AssetCatalog.readText(path);
     }
 
     public static function read(path:String):String {

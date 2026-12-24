@@ -32,7 +32,7 @@ class Stage {
         try {
             if (data.image == null || data.image == "") throw "Missing image path";
             if (data.animation != null && data.animation.length > 0) {
-                sprite.frames = Paths.getSparrowAtlas(data.image);
+                sprite.frames = StageAssets.atlas(data.image);
                 if (sprite.frames == null || sprite.frames.frames.length == 0) throw "Empty Sparrow atlas";
                 var first:String = null;
                 for (a in data.animation) {
@@ -48,10 +48,7 @@ class Stage {
                     ? data.startAnimation : first;
                 if (start != null) sprite.animation.play(start,true);
             } else {
-                var graphic:Dynamic = Paths.image(data.image);
-                if (Std.isOfType(graphic,String) && !openfl.utils.Assets.exists(cast graphic,openfl.utils.AssetType.IMAGE))
-                    throw "Missing PNG: " + data.image;
-                sprite.loadGraphic(graphic);
+                sprite.loadGraphic(StageAssets.graphic(data.image));
                 if (sprite.frames == null || sprite.frames.frames.length == 0) throw "Missing texture";
             }
             applyTransform(sprite,data);
@@ -85,7 +82,7 @@ class Stage {
         try {
             data = StageDocument.parse(jsonData);
         } catch (e:Dynamic) {
-            Logger.error("Invalid stage JSON: " + e);
+            Logger.error("Invalid stage JSON: " + e + "\n" + haxe.CallStack.toString(haxe.CallStack.exceptionStack()));
             return;
         }
         var count = 0;

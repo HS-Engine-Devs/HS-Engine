@@ -76,7 +76,7 @@ class StageDocument {
     static function pair(value:Dynamic, fallback:Array<Float>):Array<Float> {
         if (!Std.isOfType(value, Array)) return fallback.copy();
         var a:Array<Dynamic> = cast value;
-        return [number(a[0],fallback[0]), number(a[1],fallback[1])];
+        return [number(a.length>0 ? a[0] : null,fallback[0]), number(a.length>1 ? a[1] : null,fallback[1])];
     }
 
     static function object(value:Dynamic):Bool {
@@ -120,62 +120,81 @@ class StageDocument {
         if (text == null) throw "Missing stage JSON";
         if (text.charCodeAt(0) == 0xFEFF) text = text.substr(1);
         var raw:Dynamic = Json.parse(text);
-        if (!object(raw) || !Std.isOfType(raw.objects, Array)) throw "Stage requires an objects array";
-        var source:Array<Dynamic> = cast raw.objects;
+        if (!object(raw)) throw "Stage must be a JSON object";
+        var rawObjects:Dynamic = Reflect.field(raw,"objects");
+        if (!Std.isOfType(rawObjects,Array)) throw "Stage requires an objects array";
+        var source:Array<Dynamic> = cast rawObjects;
         var result:Array<StageObject> = [];
         for (i in 0...source.length) {
             var v:Dynamic = source[i];
             if (!object(v)) throw "Invalid stage object #" + (i + 1);
-            // Retain names so existing getObject(name) scripts keep working.
-            v.name = str(v.name,"object");
-            if (v.name.trim()=="") v.name=uniqueName(result,"object");
-            v.image = str(v.image,"").trim();
-            v.position = pair(v.position,[0,0]);
-            v.scrollFactor = number(v.scrollFactor,1);
-            v.antialiasing = bool(v.antialiasing,true);
-            v.alpha = clamp(number(v.alpha,1),0,1);
-            v.layer = number(v.layer,0) == 1 ? 1 : 0;
-            v.scale = clamp(number(v.scale,1),0.01,100);
-            normalizeOptionalScale(v,"scaleX",v.scale);
-            normalizeOptionalScale(v,"scaleY",v.scale);
-            normalizeOptionalNumber(v,"scrollFactorX",v.scrollFactor);
-            normalizeOptionalNumber(v,"scrollFactorY",v.scrollFactor);
+
+            // Never call extension methods on Dynamic JSON members:
+            // v.name.trim() becomes a missing method call on hxcpp.
+            var name:String = str(Reflect.field(v,"name"),"object");
+            if (StringTools.trim(name)=="") name=uniqueName(result,"object");
+            var image:String = StringTools.trim(str(Reflect.field(v,"image"),""));
+            var position:Array<Float> = pair(Reflect.field(v,"position"),[0,0]);
+            var scrollFactor:Float = number(Reflect.field(v,"scrollFactor"),1);
+            var scale:Float = clamp(number(Reflect.field(v,"scale"),1),0.01,100);
+            Reflect.setField(v,"name",name);
+            Reflect.setField(v,"image",image);
+            Reflect.setField(v,"position",position);
+            Reflect.setField(v,"scrollFactor",scrollFactor);
+            Reflect.setField(v,"antialiasing",bool(Reflect.field(v,"antialiasing"),true));
+            Reflect.setField(v,"alpha",clamp(number(Reflect.field(v,"alpha"),1),0,1));
+            Reflect.setField(v,"layer",number(Reflect.field(v,"layer"),0)==1 ? 1 : 0);
+            Reflect.setField(v,"scale",scale);
+            normalizeOptionalScale(v,"scaleX",scale);
+            normalizeOptionalScale(v,"scaleY",scale);
+            normalizeOptionalNumber(v,"scrollFactorX",scrollFactor);
+            normalizeOptionalNumber(v,"scrollFactorY",scrollFactor);
             normalizeOptionalNumber(v,"angle",0);
             normalizeOptionalBool(v,"visible",true);
             normalizeOptionalBool(v,"flipX",false);
             normalizeOptionalBool(v,"flipY",false);
-            if (v.startAnimation != null) v.startAnimation = str(v.startAnimation,"");
-            if (v.animation != null) {
-                if (!Std.isOfType(v.animation, Array)) throw "Invalid animations on " + v.name;
-                var animations:Array<Dynamic> = cast v.animation;
+            var start:Dynamic = Reflect.field(v,"startAnimation");
+            if (start!=null) Reflect.setField(v,"startAnimation",str(start,""));
+            var mode:Dynamic = Reflect.field(v,"positionMode");
+            if (mode!=null) Reflect.setField(v,"positionMode",str(mode,""));
+            var rawAnimations:Dynamic = Reflect.field(v,"animation");
+            if (rawAnimations!=null) {
+                if (!Std.isOfType(rawAnimations,Array)) throw "Invalid animations on " + name;
+                var animations:Array<Dynamic> = cast rawAnimations;
                 for (a in animations) {
-                    if (!object(a)) throw "Invalid animation on " + v.name;
-                    a.anim = str(a.anim,"idle");
-                    a.name = str(a.name,"");
-                    a.fps = Std.int(clamp(number(a.fps,24),1,240));
-                    a.loop = bool(a.loop,true);
+                    if (!object(a)) throw "Invalid animation on " + name;
+                    Reflect.setField(a,"anim",str(Reflect.field(a,"anim"),"idle"));
+                    Reflect.setField(a,"name",str(Reflect.field(a,"name"),""));
+                    Reflect.setField(a,"fps",Std.int(clamp(number(Reflect.field(a,"fps"),24),1,240)));
+                    Reflect.setField(a,"loop",bool(Reflect.field(a,"loop"),true));
                     var indices:Array<Int> = [];
-                    if (Std.isOfType(a.indices, Array)) {
-                        var values:Array<Dynamic> = cast a.indices;
+                    var rawIndices:Dynamic = Reflect.field(a,"indices");
+                    if (Std.isOfType(rawIndices,Array)) {
+                        var values:Array<Dynamic> = cast rawIndices;
                         for (idx in values) {
                             var n = number(idx,-1);
                             if (n >= 0 && n <= 2147483647 && n == Math.floor(n)) indices.push(Std.int(n));
                         }
                     }
-                    a.indices = indices;
+                    Reflect.setField(a,"indices",indices);
                 }
             }
             result.push(cast v);
         }
         var defaults = blank();
-        raw.objects = result;
-        raw.defaultCamZoom = clamp(number(raw.defaultCamZoom,defaults.defaultCamZoom),0.05,10);
-        raw.bfPosition = pair(raw.bfPosition,defaults.bfPosition);
-        raw.gfPosition = pair(raw.gfPosition,defaults.gfPosition);
-        raw.dadPosition = pair(raw.dadPosition,defaults.dadPosition);
-        if (raw.previewCharacters != null) {
-            var ids:Array<Dynamic> = Std.isOfType(raw.previewCharacters,Array) ? cast raw.previewCharacters : [];
-            raw.previewCharacters = [str(ids[0],"bf"),str(ids[1],"gf"),str(ids[2],"dad")];
+        Reflect.setField(raw,"objects",result);
+        Reflect.setField(raw,"defaultCamZoom",clamp(number(Reflect.field(raw,"defaultCamZoom"),defaults.defaultCamZoom),0.05,10));
+        Reflect.setField(raw,"bfPosition",pair(Reflect.field(raw,"bfPosition"),defaults.bfPosition));
+        Reflect.setField(raw,"gfPosition",pair(Reflect.field(raw,"gfPosition"),defaults.gfPosition));
+        Reflect.setField(raw,"dadPosition",pair(Reflect.field(raw,"dadPosition"),defaults.dadPosition));
+        var preview:Dynamic = Reflect.field(raw,"previewCharacters");
+        if (preview!=null) {
+            var ids:Array<Dynamic> = Std.isOfType(preview,Array) ? cast preview : [];
+            Reflect.setField(raw,"previewCharacters",[
+                str(ids.length>0 ? ids[0] : null,"bf"),
+                str(ids.length>1 ? ids[1] : null,"gf"),
+                str(ids.length>2 ? ids[2] : null,"dad")
+            ]);
         }
         return cast raw;
     }

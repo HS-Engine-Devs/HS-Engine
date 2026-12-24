@@ -1019,11 +1019,10 @@ class PlayState extends MusicBeatState
 		// Always clear the previous state's script-visible object map.
 		Stage.reset();
 		var customStageLoaded:Bool = false;
-		#if sys
-		var customStagePath = SONG.stage == null ? null : ModPaths.data("stages/" + SONG.stage);
-		if (ModPaths.exists(customStagePath)) {
+		var customStagePath = system.StageAssets.stagePath(SONG.stage,"json");
+		if (system.AssetCatalog.exists(customStagePath,openfl.utils.AssetType.TEXT)) {
 			try {
-				var customStage = new Stage(ModPaths.readContent(customStagePath));
+				var customStage = new Stage(system.AssetCatalog.readText(customStagePath));
 				customStageLoaded = customStage.valid;
 				if (customStageLoaded) {
 					defaultCamZoom = Stage.stageZoom;
@@ -1035,7 +1034,6 @@ class PlayState extends MusicBeatState
 				Logger.error("Cannot load custom stage " + customStagePath + ": " + e);
 			}
 		}
-		#end
 
 		#if sys
 		setScriptFunction();
@@ -1579,7 +1577,7 @@ class PlayState extends MusicBeatState
 
 	#if sys
     function addScript(path:String) {
-		if (!ModPaths.exists(path)) return;
+		if (!system.AssetCatalog.exists(path,openfl.utils.AssetType.TEXT)) return;
 
         var newScript:ModScripts = new ModScripts("gameplay");
         var variables = newScript.interp.variables;
@@ -1669,7 +1667,14 @@ class PlayState extends MusicBeatState
 
         // A broken top-level script is logged by its interpreter; don't
         // continue calling partially installed gameplay hooks.
-        if (newScript.loadScript(path)) scripts.push(newScript);
+        var disk=system.AssetCatalog.diskPath(path);
+        if (disk!=null) {
+            if (newScript.loadScript(disk)) scripts.push(newScript);
+        } else {
+            try {
+                if (newScript.runSource(system.AssetCatalog.readText(path),path)) scripts.push(newScript);
+            } catch (e:Dynamic) {Logger.error("Cannot read script "+path+": "+e);}
+        }
 	}
 
     function setScriptFunction() {
@@ -1691,7 +1696,7 @@ class PlayState extends MusicBeatState
             }
         }
 
-        var stageScript = ModPaths.script("data/stages/" + SONG.stage);
+        var stageScript = system.StageAssets.stagePath(SONG.stage,"hx");
         addScript(stageScript);
 
         callOnScripts('create', []);

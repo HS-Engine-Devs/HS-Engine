@@ -460,22 +460,16 @@ class CharacterEditorState extends MusicBeatState {
 
     function loadCharDropDown():Void {
         var found:Map<String, Bool> = new Map();
-        #if sys
-        for (mod in ModPaths.getModFolders()) if (mod.enabled) {
-            var folder = ModPaths.modPath(mod.folder, "data/characters");
-            if (ModPaths.isDirectory(folder))
-                for (file in ModPaths.readDirectory(folder)) {
-                    var path = ModPaths.modPath(mod.folder, "data/characters/" + file);
-                    if (!ModPaths.isDirectory(path)) collectCharacter(file, found);
-                }
-        }
-        var folder = Paths.getPreloadPath("data/characters/");
-        if (sys.FileSystem.exists(folder)) for (file in sys.FileSystem.readDirectory(folder))
-            if (!sys.FileSystem.isDirectory(haxe.io.Path.join([folder, file]))) collectCharacter(file, found);
-        charList = [for (name in found.keys()) name];
-        #else
-        charList = CoolUtil.coolTextFile(Paths.txt("characterList"));
-        #end
+        for (entry in system.AssetCatalog.modFiles("data/characters",["json","txt"],true))
+            collectCharacter(entry.relative,found);
+        for (entry in system.AssetCatalog.baseFiles("data/characters",["json","txt"],true))
+            collectCharacter(entry.relative,found);
+        charList=[for (name in found.keys()) name];
+        // Some packaged targets expose a character list but no directory.
+        try {
+            for (name in CoolUtil.coolTextFile(Paths.txt("characterList")))
+                if (name!="" && charList.indexOf(name)<0) charList.push(name);
+        } catch (_:Dynamic) {}
         if (charList.indexOf("bf") < 0) charList.push("bf");
         charList.sort(function(a,b) return Reflect.compare(a.toLowerCase(), b.toLowerCase()));
     }
