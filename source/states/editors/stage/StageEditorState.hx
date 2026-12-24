@@ -1,722 +1,1201 @@
 package states.editors.stage;
 
 import flixel.FlxG;
-import flixel.FlxObject;
 import flixel.FlxCamera;
 import flixel.FlxSprite;
+import flixel.FlxBasic;
+import flixel.group.FlxGroup;
 import flixel.text.FlxText;
 import flixel.ui.FlxButton;
-import flixel.addons.ui.FlxUI;
-import flixel.addons.ui.FlxUITabMenu;
-import flixel.group.FlxGroup.FlxTypedGroup;
-import flixel.addons.ui.FlxUIDropDownMenu;
-import flixel.addons.ui.FlxUINumericStepper;
 import flixel.addons.ui.FlxUIInputText;
 import flixel.addons.ui.FlxUICheckBox;
+import flixel.addons.display.FlxBackdrop;
+import flixel.math.FlxPoint;
+import openfl.display.BitmapData;
+import openfl.geom.Rectangle;
 import openfl.net.FileReference;
-import openfl.events.IOErrorEvent;
+import openfl.net.FileFilter;
 import openfl.events.Event;
-import system.Stage.StageJson;
-import system.Stage.ObjectData;
-import openfl.utils.Assets;
-
+import openfl.events.IOErrorEvent;
+import states.editors.charting.ChartEditorTheme as Theme;
+import system.StageDocument;
+import system.StageDocument.StageData;
+import system.StageDocument.StageObject;
+import system.StageDocument.StageAnimation;
+import system.Stage;
 using StringTools;
 
-// wip stage editor
+private typedef StageEntry = {
+    var id:String;
+    var source:String;
+    var json:String;
+    var script:String;
+}
+
+/** Visual authoring of HS Engine's declarative stages. Stage HScript remains gameplay-only. */
 class StageEditorState extends MusicBeatState {
-	var uiBox:FlxUITabMenu;
-	var stageFile:StageJson;
-	var _file:FileReference;
-
-	var BFXPOS:Float = 770;
-	var BFYPOS:Float = 100;
-	var DADXPOS:Float = 100;
-	var DADYPOS:Float = 100;
-	var GFXPOS:Float = 400;
-	var GFYPOS:Float = 130;
-
-	var bf:Character;
-	var bfGroup:FlxTypedGroup<FlxSprite>;
-	var gf:Character;
-	var gfGroup:FlxTypedGroup<FlxSprite>;
-	var dad:Character;
-	var dadGroup:FlxTypedGroup<FlxSprite>;
-
-	var characters:Array<String> = ['bf', 'gf', 'dad'];
-
-	private var camHUD:FlxCamera;
-	private var camGame:FlxCamera;
-
-	var camFollow:FlxObject;
-
-	var stageToLoad:String = '<NO STAGES>';
-	var stageObjects:FlxTypedGroup<FlxSprite>;
-	var stageObjectsForeground:FlxTypedGroup<FlxSprite>;
-
-	var curObject:Dynamic;
-	var selectedThing:Bool = false;
-	var selectedObj:Int = 0;
-
-	var infos:Array<String> = ['Current Sprite: ', 'Position: '];
-	var stageObjID:Array<Dynamic> = [];
-	var stageDropDown:FlxUIDropDownMenu;
-	var stageList:Array<String> = [];
-
-	override function create() {
-		if (FlxG.sound.music != null)
-			FlxG.sound.music.stop();
-
-		camGame = new FlxCamera();
-		camHUD = new FlxCamera();
-		camHUD.bgColor.alpha = 0;
-		FlxG.cameras.reset(camGame);
-		FlxG.cameras.add(camHUD);
-
-		camFollow = new FlxObject(0, 0, 2, 2);
-		add(camFollow);
-
-		FlxG.camera.follow(camFollow);
-		FlxG.camera.focusOn(camFollow.getPosition());
-
-		FlxCamera.defaultCameras = [camGame];
-
-		FlxG.mouse.visible = true;
-
-		stageObjects = new FlxTypedGroup<FlxSprite>();
-		add(stageObjects);
-
-		gfGroup = new FlxTypedGroup<FlxSprite>();
-		add(gfGroup);
-
-		dadGroup = new FlxTypedGroup<FlxSprite>();
-		add(dadGroup);
-
-		bfGroup = new FlxTypedGroup<FlxSprite>();
-		add(bfGroup);
-
-		stageObjectsForeground = new FlxTypedGroup<FlxSprite>();
-		add(stageObjectsForeground);
-
-		loadStageJSON(stageToLoad);
-		createChar('bf');
-		createChar('gf');
-		createChar('dad');
-		loadCharDropDown();
-		loadStageDropDown();
-
-		addUIBox();
-		addDataUI();
-		addObjectsUI();
-
-		super.create();
-	}
-
-	function addUIBox() {
-		var tabs = [{name: "Objects", label: 'Objects'}, {name: "Data", label: 'Data'}];
-		uiBox = new FlxUITabMenu(null, tabs, true);
-		uiBox.resize(400, 200);
-		uiBox.x = FlxG.width - uiBox.width - 20;
-		uiBox.y = 20;
-		uiBox.cameras = [camHUD];
-		uiBox.scrollFactor.set();
-		add(uiBox);
-	}
-
-	var charList:Array<String> = [];
-	var bfDropDown:FlxUIDropDownMenu;
-	var gfDropDown:FlxUIDropDownMenu;
-	var opDropDown:FlxUIDropDownMenu;
-	var stepper_stageZoom:FlxUINumericStepper;
-
-	function addDataUI():Void {
-		var tab_group_selchar = new FlxUI(null, uiBox);
-		tab_group_selchar.name = "Data";
-		tab_group_selchar.cameras = [camHUD];
-
-		stageDropDown = new FlxUIDropDownMenu(10, 30, FlxUIDropDownMenu.makeStrIdLabelArray(stageList, true), function(stage:String) {
-			stageToLoad = stageList[Std.parseInt(stage)];
-			if (stageToLoad != '<NO STAGES>')
-				loadStage();
-			loadStageDropDown();
-		});
-		stageDropDown.selectedLabel = characters[0];
-		var sddText:FlxText = new FlxText(stageDropDown.x, stageDropDown.y - 15, FlxG.width, "Stage", 8);
-
-		bfDropDown = new FlxUIDropDownMenu(10, 70, FlxUIDropDownMenu.makeStrIdLabelArray(charList, true), function(character:String) {
-			characters[0] = charList[Std.parseInt(character)];
-			createChar('bf');
-			loadCharDropDown();
-		});
-		bfDropDown.selectedLabel = characters[0];
-		var bfddText:FlxText = new FlxText(bfDropDown.x, bfDropDown.y - 15, FlxG.width, "Boyfriend", 8);
-
-		gfDropDown = new FlxUIDropDownMenu(160, 30, FlxUIDropDownMenu.makeStrIdLabelArray(charList, true), function(character:String) {
-			characters[1] = charList[Std.parseInt(character)];
-			createChar('gf');
-			loadCharDropDown();
-		});
-		gfDropDown.selectedLabel = characters[1];
-		var gfddText:FlxText = new FlxText(gfDropDown.x, gfDropDown.y - 15, FlxG.width, "Girlfriend", 8);
-
-		opDropDown = new FlxUIDropDownMenu(160, 70, FlxUIDropDownMenu.makeStrIdLabelArray(charList, true), function(character:String) {
-			characters[2] = charList[Std.parseInt(character)];
-			createChar('dad');
-			loadCharDropDown();
-		});
-		opDropDown.selectedLabel = characters[2];
-		var opText:FlxText = new FlxText(opDropDown.x, opDropDown.y - 15, FlxG.width, "Dad", 8);
-
-		stepper_stageZoom = new FlxUINumericStepper(300, 60, 0.1, 0.9, 0.1, 30, 1);
-		stepper_stageZoom.name = 'step_stgZm';
-		tab_group_selchar.add(stepper_stageZoom);
-		var sszText:FlxText = new FlxText(stepper_stageZoom.x, stepper_stageZoom.y - 15, FlxG.width, "Default Zoom", 8);
-		tab_group_selchar.add(sszText);
-
-		var saveStageButton:FlxButton = new FlxButton(110, 110, 'Save Stage', function() {
-			saveStageShit();
-		});
-		tab_group_selchar.add(saveStageButton);
-
-		tab_group_selchar.add(opDropDown);
-		tab_group_selchar.add(opText);
-		tab_group_selchar.add(gfDropDown);
-		tab_group_selchar.add(gfddText);
-		tab_group_selchar.add(bfDropDown);
-		tab_group_selchar.add(bfddText);
-		tab_group_selchar.add(stageDropDown);
-		tab_group_selchar.add(sddText);
-
-		uiBox.addGroup(tab_group_selchar);
-		uiBox.scrollFactor.set();
-	}
-
-	var input_spritePath:FlxUIInputText;
-	var input_name:FlxUIInputText;
-	var check_imgAntialias:FlxUICheckBox;
-	var stepper_imageSf:FlxUINumericStepper;
-	var stepper_imageScale:FlxUINumericStepper;
-	var stepper_imageAlpha:FlxUINumericStepper;
-	var stepper_imageLayer:FlxUINumericStepper;
-
-	function addObjectsUI() {
-		var tab_group_sprite = new FlxUI(null, uiBox);
-		tab_group_sprite.cameras = [camHUD];
-		tab_group_sprite.name = "Objects";
-
-		input_spritePath = new FlxUIInputText(10, 20, 200, '', 8);
-		tab_group_sprite.add(input_spritePath);
-		var opText:FlxText = new FlxText(input_spritePath.x, input_spritePath.y - 15, FlxG.width, "Object Image Path", 8);
-		tab_group_sprite.add(opText);
-
-		check_imgAntialias = new FlxUICheckBox(10, 50, null, null, "Antialiasing", 70);
-		check_imgAntialias.name = 'check_antialiasing';
-		tab_group_sprite.add(check_imgAntialias);
-
-		input_name = new FlxUIInputText(120, 55, 75, '', 8);
-		tab_group_sprite.add(input_name);
-		var oppText:FlxText = new FlxText(input_name.x, input_name.y - 15, FlxG.width, "Object Name", 8);
-		tab_group_sprite.add(oppText);
-
-		stepper_imageSf = new FlxUINumericStepper(10, 80, 0.1, 1, 0, 1, 1);
-		tab_group_sprite.add(stepper_imageSf);
-		var sisfText:FlxText = new FlxText(stepper_imageSf.x + stepper_imageSf.width + 5, stepper_imageSf.y + 1, FlxG.width, "| Scroll Factor", 8);
-		tab_group_sprite.add(sisfText);
-
-		stepper_imageScale = new FlxUINumericStepper(10, 100, 0.1, 1, 0.1, 50, 1);
-		tab_group_sprite.add(stepper_imageScale);
-		var sisText:FlxText = new FlxText(stepper_imageScale.x + stepper_imageScale.width + 5, stepper_imageScale.y + 1, FlxG.width, "| Scale", 8);
-		tab_group_sprite.add(sisText);
-
-		stepper_imageAlpha = new FlxUINumericStepper(10, 130, 0.1, 1, 0.1, 1, 1);
-		tab_group_sprite.add(stepper_imageAlpha);
-		var sisaText:FlxText = new FlxText(stepper_imageAlpha.x + stepper_imageAlpha.width + 5, stepper_imageAlpha.y + 1, FlxG.width, "| Alpha", 8);
-		tab_group_sprite.add(sisaText);
-
-		stepper_imageLayer = new FlxUINumericStepper(10, 150, 1, 0, 0, 1, 0);
-		tab_group_sprite.add(stepper_imageLayer);
-		var sisaText:FlxText = new FlxText(stepper_imageLayer.x + stepper_imageLayer.width + 5, stepper_imageLayer.y + 1, FlxG.width, "| Layer", 8);
-		tab_group_sprite.add(sisaText);
-
-		var createSprButton:FlxButton = new FlxButton(250, 15, 'Add Sprite', function() {
-			addSpriteShit();
-		});
-		tab_group_sprite.add(createSprButton);
-
-		var removeSprButton:FlxButton = new FlxButton(250, 50, 'Remove Sprite', function() {
-			if (curObject != null) {
-				if (curObject != bf && curObject != gf && curObject != dad) {
-					var idShit:Int = 0;
-					var e:Dynamic = [];
-					for (i in 0...stageObjID.length) {
-						if (stageObjID[i][0] == curObject) {
-							idShit = stageObjID[i][1];
-							e = stageObjID[i];
-						}
-					}
-					stageFile.objects.remove(stageFile.objects[idShit]);
-					if (stageObjects.members[idShit] != null) {
-						stageObjects.members[idShit].kill();
-						stageObjects.remove(stageObjects.members[idShit], true);
-					}
-					if (stageObjectsForeground.members[idShit] != null) {
-						stageObjectsForeground.members[idShit].kill();
-						stageObjectsForeground.remove(stageObjectsForeground.members[idShit], true);
-					}
-					stageObjID.remove(e);
-					curObject = null;
-				}
-			}
-		});
-		tab_group_sprite.add(removeSprButton);
-
-		uiBox.addGroup(tab_group_sprite);
-		uiBox.scrollFactor.set();
-	}
-
-	function addSpriteShit() {
-		var loopshit:Int = 0;
-		for (i in 0...stageObjects.length) {
-			loopshit++;
-		}
-		for (i in 0...stageObjectsForeground.length) {
-			loopshit++;
-		}
-		var daSprite:FlxSprite = new FlxSprite();
-		daSprite.loadGraphic(Paths.image(input_spritePath.text));
-		daSprite.scale.set(stepper_imageScale.value, stepper_imageScale.value);
-		daSprite.antialiasing = check_imgAntialias.checked;
-		daSprite.setPosition(0, 0);
-		daSprite.scrollFactor.set(stepper_imageSf.value, stepper_imageSf.value);
-		daSprite.alpha = stepper_imageAlpha.value;
-		daSprite.ID = loopshit;
-		switch (Math.round(stepper_imageLayer.value)) {
-			case 1:
-				stageObjectsForeground.add(daSprite);
-			default:
-				stageObjects.add(daSprite);
-		}
-		var shit:ObjectData = {
-			name: input_name.text,
-			image: input_spritePath.text,
-			alpha: stepper_imageAlpha.value,
-			scale: stepper_imageScale.value,
-			scrollFactor: stepper_imageSf.value,
-			layer: Math.round(stepper_imageLayer.value),
-			antialiasing: check_imgAntialias.checked,
-			position: [0, 0],
-		}
-		stageFile.objects.push(shit);
-		stageObjID.push([daSprite, daSprite.ID]);
-	}
-
-	var jsonWasNull:Bool = false;
-
-	function loadStageJSON(stage:String = "") {
-		Logger.debug("Opening stage document: " + stage);
-		if (stageToLoad != '<NO STAGES>') {
-			var crapJSON = null;
-			#if sys
-			var charFile:String = ModPaths.data("stages/" + stage);
-			if (sys.FileSystem.exists(charFile))
-				crapJSON = sys.io.File.getContent(charFile);
-			#end
-
-			var json:StageJson = cast haxe.Json.parse(crapJSON);
-
-			if (crapJSON != null) {
-				jsonWasNull = false;
-				stageFile = json;
-				Logger.success("Stage document loaded: " + stage);
-			} else {
-				jsonWasNull = true;
-				Logger.warn("Stage document unavailable: " + stage);
-			}
-		} else {
-			stageFile = {
-				objects: [],
-				bfPosition: [770, 100],
-				gfPosition: [400, 130],
-				dadPosition: [100, 100],
-				defaultCamZoom: 0.9
-			}
-		}
-	}
-
-	function createChar(charToAdd:String = '') {
-		switch (charToAdd) {
-			case 'bf':
-				if (bf != null) {
-					bf.kill();
-					bfGroup.remove(bf);
-					bf.destroy();
-				}
-
-				bf = new Character(BFXPOS, BFYPOS, characters[0], true);
-				bfGroup.add(bf);
-
-				if (!jsonWasNull) {
-					bf.x = stageFile.bfPosition[0];
-					bf.y = stageFile.bfPosition[1];
-				}
-
-				bf.x += bf.characterOffset[0];
-				bf.y += bf.characterOffset[1];
-			case 'gf':
-				if (gf != null) {
-					gf.kill();
-					gfGroup.remove(gf);
-					gf.destroy();
-				}
-
-				gf = new Character(GFXPOS, GFYPOS, characters[1], false);
-				gfGroup.add(gf);
-
-				if (!jsonWasNull) {
-					gf.x = stageFile.gfPosition[0];
-					gf.y = stageFile.gfPosition[1];
-				}
-
-				gf.x += gf.characterOffset[0];
-				gf.y += gf.characterOffset[1];
-			case 'dad':
-				if (dad != null) {
-					dad.kill();
-					dadGroup.remove(dad);
-					dad.destroy();
-				}
-
-				dad = new Character(DADXPOS, DADYPOS, characters[2], false);
-				dadGroup.add(dad);
-
-				if (!jsonWasNull) {
-					dad.x = stageFile.dadPosition[0];
-					dad.y = stageFile.dadPosition[1];
-				}
-
-				dad.x += dad.characterOffset[0];
-				dad.y += dad.characterOffset[1];
-		}
-	}
-
-	function loadStageDropDown() {
-		var loadedStages:Map<String, Bool> = new Map();
-		stageList = [];
-
-		#if sys
-		for (modFolder in ModPaths.getModFolders()) {
-			if (modFolder.enabled) {
-				var modFolderPath:String = ModPaths.modPath(modFolder.folder, 'data/stages');
-				if (ModPaths.isDirectory(modFolderPath)) {
-					for (stageJson in ModPaths.readDirectory(modFolderPath)) {
-						var path:String = ModPaths.modPath(modFolder.folder, 'data/stages/' + stageJson);
-						if (!ModPaths.isDirectory(path) && stageJson.endsWith('.json')) {
-							var checkStage:String = stageJson.substr(0, stageJson.length - 5);
-							if (!loadedStages.exists(checkStage)) {
-								stageList.push(checkStage);
-								loadedStages.set(checkStage, true);
-							}
-						}
-					}
-				}
-			}
-		}
-		#end
-
-		if (stageList.length == 0) {
-			stageList.push('<NO STAGES>');
-		}
-	}
-
-	function loadCharDropDown() {
-		var loadedCharacters:Map<String, Bool> = new Map();
-		charList = [];
-
-		#if sys
-		for (modFolder in ModPaths.getModFolders()) {
-			if (modFolder.enabled) {
-				var modFolderPath:String = ModPaths.modPath(modFolder.folder, 'data/characters');
-				if (ModPaths.isDirectory(modFolderPath)) {
-					for (charFile in ModPaths.readDirectory(modFolderPath)) {
-						var path:String = ModPaths.modPath(modFolder.folder, 'data/characters/' + charFile);
-						if (!ModPaths.isDirectory(path) && (charFile.endsWith('.json') || (charFile.endsWith('.txt') && charFile != 'github-moment.txt'))) {
-							var checkChar:String = charFile.endsWith('.json') ? charFile.substr(0, charFile.length - 5) : charFile.substr(0, charFile.length - 4);
-							if (!loadedCharacters.exists(checkChar)) {
-								charList.push(checkChar);
-								loadedCharacters.set(checkChar, true);
-							}
-						}
-					}
-				}
-			}
-		}
-
-		var defaultFolderPath:String = Paths.getPreloadPath('data/characters/');
-		if (sys.FileSystem.exists(defaultFolderPath)) {
-			for (charFile in sys.FileSystem.readDirectory(defaultFolderPath)) {
-				var path:String = haxe.io.Path.join([defaultFolderPath, charFile]);
-				if (!sys.FileSystem.isDirectory(path) && (charFile.endsWith('.json') || (charFile.endsWith('.txt')))) {
-					var checkChar:String = charFile.endsWith('.json') ? charFile.substr(0, charFile.length - 5) : charFile.substr(0, charFile.length - 4);
-					if (!loadedCharacters.exists(checkChar)) {
-						charList.push(checkChar);
-						loadedCharacters.set(checkChar, true);
-					}
-				}
-			}
-		}
-		#else
-		charList = CoolUtil.coolTextFile(Paths.txt('characterList'));
-		#end
-	}
-
-	function loadStage() {
-		stageFile = null;
-
-		for (i in 0...stageObjects.length) {
-			if (stageObjects.members[i] != null) {
-				stageObjects.members[i].kill();
-				stageObjects.remove(stageObjects.members[i]);
-				stageObjects.members[i].destroy();
-			}
-		}
-
-		for (i in 0...stageObjectsForeground.length) {
-			if (stageObjectsForeground.members[i] != null) {
-				stageObjectsForeground.members[i].kill();
-				stageObjectsForeground.remove(stageObjectsForeground.members[i]);
-				stageObjectsForeground.members[i].destroy();
-			}
-		}
-
-		for (i in 0...stageObjID.length) {
-			stageObjID.remove(stageObjID[i]);
-		}
-
-		loadStageJSON(stageToLoad);
-		createChar('bf');
-		createChar('gf');
-		createChar('dad');
-
-		if (!jsonWasNull) {
-			stepper_stageZoom.value = stageFile.defaultCamZoom;
-			for (i in 0...stageFile.objects.length) {
-				var sprite:FlxSprite = new FlxSprite();
-				sprite.loadGraphic(Paths.image(stageFile.objects[i].image));
-				sprite.scale.set(stageFile.objects[i].scale, stageFile.objects[i].scale);
-				sprite.antialiasing = stageFile.objects[i].antialiasing;
-				sprite.setPosition(stageFile.objects[i].position[0], stageFile.objects[i].position[1]);
-				sprite.scrollFactor.set(stageFile.objects[i].scrollFactor, stageFile.objects[i].scrollFactor);
-				sprite.alpha = stageFile.objects[i].alpha;
-				sprite.ID = i;
-				switch (stageFile.objects[i].layer) {
-					case 1:
-						stageObjectsForeground.add(sprite);
-					default:
-						stageObjects.add(sprite);
-				}
-				stageObjID.push([sprite, sprite.ID]);
-			}
-		}
-	}
-
-	var curObjectID:Int = 0;
-
-	function checkChars() {
-		if (FlxG.mouse.overlaps(gf) && gf != null) {
-			if (FlxG.mouse.pressed && selectedThing != true) {
-				selectedThing = true;
-				curObject = gf;
-			}
-		}
-
-		if (FlxG.mouse.overlaps(bf) && bf != null) {
-			if (FlxG.mouse.pressed && selectedThing != true) {
-				selectedThing = true;
-				curObject = bf;
-			}
-		}
-
-		if (FlxG.mouse.overlaps(dad) && dad != null) {
-			if (FlxG.mouse.pressed && selectedThing != true) {
-				selectedThing = true;
-				curObject = dad;
-			}
-		}
-
-		stageObjects.forEachAlive(function(object:FlxSprite) {
-			if (FlxG.mouse.overlaps(object)) {
-				if (FlxG.mouse.pressed && selectedThing != true) {
-					curObject = object;
-					selectedThing = true;
-					curObjectID = object.ID;
-				}
-			}
-		});
-		stageObjectsForeground.forEachAlive(function(object:FlxSprite) {
-			if (FlxG.mouse.overlaps(object)) {
-				if (FlxG.mouse.pressed && selectedThing != true) {
-					curObject = object;
-					selectedThing = true;
-					curObjectID = object.ID;
-				}
-			}
-		});
-		if (!FlxG.mouse.pressed)
-			selectedThing = false;
-		if (FlxG.mouse.pressed && selectedThing) {
-			curObject.x = FlxG.mouse.x - curObject.frameWidth / 2;
-			curObject.y = FlxG.mouse.y - curObject.frameHeight / 2;
-
-			if (curObject != bf && curObject != gf && curObject != dad) {
-				var idShit:Int = 0;
-				var e:Dynamic = [];
-				for (i in 0...stageObjID.length) {
-					if (stageObjID[i][0] == curObject) {
-						idShit = stageObjID[i][1];
-						e = stageObjID[i];
-					}
-				}
-				stageFile.objects[idShit].position = [curObject.x, curObject.y];
-			}
-		}
-
-		if (curObject != bf && curObject != gf && curObject != dad) {
-			if (FlxG.keys.justPressed.DELETE && curObject != null) {
-				var idShit:Int = 0;
-				var e:Dynamic = [];
-				for (i in 0...stageObjID.length) {
-					if (stageObjID[i][0] == curObject) {
-						idShit = stageObjID[i][1];
-						e = stageObjID[i];
-					}
-				}
-				stageFile.objects.remove(stageFile.objects[idShit - 1]);
-				stageObjects.members[idShit - 1].kill();
-				stageObjects.remove(curObject, true);
-				stageObjectsForeground.members[idShit - 1].kill();
-				stageObjectsForeground.remove(curObject, true);
-				stageObjID.remove(e);
-				curObject = null;
-			}
-		}
-
-		var ugh:Bool = (bf == null && gf == null && dad == null);
-
-		if (!jsonWasNull && !ugh) {
-			stageFile.gfPosition = [gf.x, gf.y];
-			stageFile.bfPosition = [bf.x, bf.y];
-			stageFile.dadPosition = [dad.x, dad.y];
-		}
-	}
-
-	override function getEvent(id:String, sender:Dynamic, data:Dynamic, ?params:Array<Dynamic>) {
-		if (id == FlxUINumericStepper.CHANGE_EVENT && (sender is FlxUINumericStepper)) {
-			var nums:FlxUINumericStepper = cast sender;
-			var wname = nums.name;
-			FlxG.log.add(wname);
-			switch (wname) {
-				case 'step_stgZm':
-					stageFile.defaultCamZoom = nums.value;
-			}
-		}
-	}
-
-	override function update(elapsed:Float) {
-		checkChars();
-
-		var zoomAdd:Float = 500 * elapsed;
-		if (FlxG.keys.pressed.SHIFT)
-			zoomAdd *= 4;
-
-		if (FlxG.keys.justPressed.R)
-			FlxG.camera.zoom = 1;
-		if (FlxG.keys.pressed.I)
-			camFollow.y -= zoomAdd;
-		if (FlxG.keys.pressed.K)
-			camFollow.y += zoomAdd;
-
-		if (FlxG.keys.pressed.J)
-			camFollow.x -= zoomAdd;
-		if (FlxG.keys.pressed.L)
-			camFollow.x += zoomAdd;
-
-		if (FlxG.keys.pressed.E && FlxG.camera.zoom < 3) {
-			FlxG.camera.zoom += elapsed * FlxG.camera.zoom;
-			if (FlxG.camera.zoom > 3)
-				FlxG.camera.zoom = 3;
-		}
-
-		if (FlxG.keys.pressed.Q && FlxG.camera.zoom > 0.1) {
-			FlxG.camera.zoom -= elapsed * FlxG.camera.zoom;
-			if (FlxG.camera.zoom < 0.1)
-				FlxG.camera.zoom = 0.1;
-		}
-
-		if (FlxG.keys.justPressed.SPACE) {
-			bf.dance();
-			gf.dance();
-			dad.dance();
-		}
-
-		if (FlxG.keys.justPressed.ESCAPE) {
-			FlxG.mouse.visible = false;
-			system.StateTransition.switchTo(new states.editors.EditorMenuState());
-			FlxG.sound.playMusic(TitleState.freakyMenu);
-		}
-
-		super.update(elapsed);
-	}
-
-	override function beatHit() {
-		if (bf != null)
-			bf.dance();
-		if (gf != null)
-			gf.dance();
-		if (dad != null)
-			dad.dance();
-
-		super.beatHit();
-	}
-
-	function onSaveComplete(_):Void {
-		_file.removeEventListener(Event.COMPLETE, onSaveComplete);
-		_file.removeEventListener(Event.CANCEL, onSaveCancel);
-		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
-		_file = null;
-		Logger.success("Stage export completed");
-	}
-
-	function onSaveCancel(_):Void {
-		_file.removeEventListener(Event.COMPLETE, onSaveComplete);
-		_file.removeEventListener(Event.CANCEL, onSaveCancel);
-		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
-		_file = null;
-	}
-
-	function onSaveError(_):Void {
-		_file.removeEventListener(Event.COMPLETE, onSaveComplete);
-		_file.removeEventListener(Event.CANCEL, onSaveCancel);
-		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
-		_file = null;
-		Logger.error("Stage export failed");
-	}
-
-	function saveStageShit() {
-		var jsonFile = {
-			"objects": stageFile.objects,
-			"defaultCamZoom": stageFile.defaultCamZoom,
-			"bfPosition": stageFile.bfPosition = [bf.x - bf.characterOffset[0], bf.y - bf.characterOffset[1]],
-			"gfPosition": stageFile.gfPosition = [gf.x - gf.characterOffset[0], gf.y - gf.characterOffset[1]],
-			"dadPosition": stageFile.dadPosition = [dad.x - dad.characterOffset[0], dad.y - dad.characterOffset[1]]
-		};
-
-		var data:String = haxe.Json.stringify(jsonFile, "\t");
-
-		if (data.length > 0) {
-			_file = new FileReference();
-			_file.addEventListener(Event.COMPLETE, onSaveComplete);
-			_file.addEventListener(Event.CANCEL, onSaveCancel);
-			_file.addEventListener(IOErrorEvent.IO_ERROR, onSaveError);
-			_file.save(data, "stage.json");
-		}
-	}
+    var data:StageData;
+    var stageID:String = "new-stage";
+    var sourceLabel:String = "New stage";
+    var scriptPath:String;
+    var saved:String;
+    var undoStack:Array<String> = [];
+    var redoStack:Array<String> = [];
+    var docSnapshot:String;
+    var selected:Int = -1;
+    var role:Int = 0;
+    var animationIndex:Int = -1;
+    var tab:Int = 0;
+    var formBaseline:String = "";
+    var firstRow:Int = 0;
+    var leaving:Bool = false;
+    var editorReady:Bool = false;
+
+    var camGame:FlxCamera;
+    var camHUD:FlxCamera;
+    var backLayer:FlxGroup;
+    var characterLayer:FlxGroup;
+    var frontLayer:FlxGroup;
+    var grid:FlxBackdrop;
+    var sprites:Array<FlxSprite> = [];
+    var previewErrors:Map<Int,String> = new Map();
+    var characters:Array<Character> = [null,null,null];
+    var characterIDs:Array<String> = ["bf","gf","dad"];
+    var outline:Array<FlxSprite> = [];
+
+    var uiRoot:FlxGroup;
+    var panels:Array<FlxGroup> = [];
+    var inputs:Map<String,FlxUIInputText> = new Map();
+    var checks:Map<String,FlxUICheckBox> = new Map();
+    var fieldTabs:Map<String,Int> = new Map();
+    var rows:Array<FlxButton> = [];
+    var roleButtons:Array<FlxButton> = [];
+    var tabs:Array<FlxButton> = [];
+    var title:FlxText;
+    var sourceText:FlxText;
+    var status:FlxText;
+    var rowInfo:FlxText;
+    var selectionText:FlxText;
+    var animInfo:FlxText;
+    var zoomText:FlxText;
+    var undoButton:FlxButton;
+    var redoButton:FlxButton;
+    var leftW:Int;
+    var rightW:Int;
+    var rightX:Int;
+    var viewX:Int;
+    var viewY:Int = 106;
+    var viewW:Int;
+    var viewH:Int;
+    var bottomY:Int;
+    var snap:Bool = false;
+
+    var dragging:Bool = false;
+    var panning:Bool = false;
+    var dragX:Float;
+    var dragY:Float;
+    var startX:Float;
+    var startY:Float;
+    var dragSnapshot:String;
+
+    var modal:FlxGroup;
+    var confirmText:FlxText;
+    var confirmAction:Void->Void;
+    var browser:FlxGroup;
+    var browserSearch:FlxUIInputText;
+    var browserRows:Array<FlxButton> = [];
+    var browserInfo:FlxText;
+    var entries:Array<StageEntry> = [];
+    var filtered:Array<StageEntry> = [];
+    var browserPage:Int = 0;
+    var browserQuery:String = "";
+    var imageBrowser:Bool = false;
+    var cachedImages:Array<StageEntry>;
+    var browserTitle:FlxText;
+    var browserHint:FlxText;
+    var _file:FileReference;
+    var saveSnapshot:String;
+
+    override function create():Void {
+        if (FlxG.sound.music != null) FlxG.sound.music.stop();
+        FlxG.mouse.visible = true;
+        leftW = Std.int(StageDocument.clamp(FlxG.width * 0.19,190,242));
+        rightW = Std.int(StageDocument.clamp(FlxG.width * 0.285,310,365));
+        rightX = FlxG.width - rightW - 8;
+        bottomY = FlxG.height - 37;
+        viewX = leftW + 20;
+        viewW = rightX - viewX - 10;
+        viewH = bottomY - 43 - viewY;
+        camGame = new FlxCamera(viewX,viewY,viewW,viewH);
+        camGame.bgColor = 0xFF101A26;
+        camHUD = new FlxCamera();
+        camHUD.bgColor.alpha = 0;
+        FlxG.cameras.reset(camGame);
+        FlxG.cameras.add(camHUD);
+        FlxCamera.defaultCameras = [camGame];
+        var tile = new BitmapData(128,128,false,0xFF101A26);
+        for (i in 0...4) {
+            var c = i == 0 ? 0xFF30445B : 0xFF1B2A38;
+            tile.fillRect(new Rectangle(i*32,0,1,128),c);
+            tile.fillRect(new Rectangle(0,i*32,128,1),c);
+        }
+        grid = new FlxBackdrop(tile);
+        grid.cameras = [camGame];
+        add(grid);
+        backLayer = gameGroup();
+        characterLayer = gameGroup();
+        frontLayer = gameGroup();
+        for (i in 0...4) {
+            var line = new FlxSprite().makeGraphic(1,1,Theme.ACCENT);
+            line.origin.set(0,0);
+            line.visible = false;
+            line.cameras = [camGame];
+            outline.push(line);
+            add(line);
+        }
+        uiRoot = new FlxGroup();
+        add(uiRoot);
+        data = StageDocument.blank();
+        buildUI();
+        buildBrowser();
+        buildConfirm();
+        installDocument(data,"new-stage","New stage",null);
+        editorReady = true;
+        Logger.info("Stage Editor ready");
+        super.create();
+    }
+
+    function gameGroup():FlxGroup {
+        var g = new FlxGroup();
+        g.cameras = [camGame];
+        add(g);
+        return g;
+    }
+
+    function hud<T:FlxBasic>(item:T,g:FlxGroup):T {
+        item.cameras = [camHUD];
+        g.add(item);
+        return item;
+    }
+    function box(x:Int,y:Int,w:Int,h:Int,g:FlxGroup,fill:Int = Theme.PANEL):FlxSprite
+        return hud(Theme.box(x,y,w,h,fill),g);
+    function label(x:Float,y:Float,w:Float,value:String,g:FlxGroup,size:Int = 13,color:Int = Theme.TEXT):FlxText {
+        var t = Theme.text(x,y,w,value,size,color);
+        t.wordWrap = false;
+        return hud(t,g);
+    }
+    function button(x:Float,y:Float,w:Int,h:Int,value:String,cb:Void->Void,g:FlxGroup,kind:String = "normal",size:Int = 13):FlxButton {
+        return hud(Theme.button(x,y,w,h,value,function() {
+            if (!leaving && _file == null && !system.StateTransition.isBusy()) cb();
+        },kind,size),g);
+    }
+    function field(key:String,caption:String,x:Int,y:Int,w:Int,g:FlxGroup,t:Int):Void {
+        label(x,y,w,caption,g,11,Theme.MUTED);
+        var f = hud(Theme.input(x,y+15,w,"",14),g);
+        inputs.set(key,f);
+        fieldTabs.set(key,t);
+    }
+    function check(key:String,caption:String,x:Int,y:Int,w:Int,g:FlxGroup,t:Int):Void {
+        checks.set(key,hud(Theme.check(x,y,caption,w),g));
+        fieldTabs.set(key,t);
+    }
+    function setField(key:String,value:Dynamic):Void inputs.get(key).text = Std.string(value);
+    function getField(key:String):String return inputs.get(key).text.trim();
+    function setCheck(key:String,value:Bool):Void checks.get(key).checked = value;
+    function checked(key:String):Bool return checks.get(key).checked;
+
+    function buildUI():Void {
+        box(0,0,FlxG.width,63,uiRoot,Theme.BG);
+        label(12,6,235,"STAGE EDITOR",uiRoot,22);
+        title = label(12,35,245,"",uiRoot,12,Theme.ACCENT);
+        var x = 263;
+        button(x,15,68,31,"New",function() askDiscard("Create a new stage?",newStage),uiRoot); x += 74;
+        button(x,15,80,31,"Open",openBrowser,uiRoot); x += 86;
+        button(x,15,82,31,"Import",function() askDiscard("Import another stage?",importFile),uiRoot); x += 88;
+        button(x,15,102,31,"Save JSON",saveFile,uiRoot,"primary"); x += 108;
+        undoButton = button(x,15,70,31,"Undo",undo,uiRoot); x += 76;
+        redoButton = button(x,15,70,31,"Redo",redo,uiRoot);
+        button(FlxG.width-91,15,79,31,"ESC Back",requestExit,uiRoot);
+
+        box(8,70,leftW,bottomY-70,uiRoot);
+        label(17,77,leftW-18,"SCENE / LAYERS",uiRoot,16);
+        // Role rows are independent from the JSON object array.
+        for (i in 0...3) {
+            var r = i;
+            roleButtons.push(button(17,106+i*29,leftW-18,25,"",function() chooseRole(r),uiRoot,"tab",12));
+        }
+        label(17,196,leftW-18,"STAGE OBJECTS",uiRoot,12,Theme.MUTED);
+        rowInfo = label(17,215,leftW-18,"",uiRoot,11,Theme.ACCENT);
+        var rowCount = Std.int(Math.max(3,Math.floor((bottomY-117-239)/28)));
+        for (i in 0...rowCount) {
+            var n = i;
+            rows.push(button(17,239+i*28,leftW-18,25,"",function() {
+                if (firstRow+n < data.objects.length) chooseObject(firstRow+n);
+            },uiRoot,"tab",12));
+        }
+        var halfLeft = Std.int((leftW-24)/2);
+        button(17,bottomY-112,halfLeft,25,"Prev",function() pageRows(-rows.length),uiRoot);
+        button(23+halfLeft,bottomY-112,halfLeft,25,"Next",function() pageRows(rows.length),uiRoot);
+        button(17,bottomY-81,leftW-18,30,"+ Add sprite",addObject,uiRoot,"primary");
+        button(17,bottomY-45,halfLeft,29,"Duplicate",duplicateObject,uiRoot);
+        button(23+halfLeft,bottomY-45,halfLeft,29,"Delete",deleteObject,uiRoot,"danger");
+
+        box(viewX,70,viewW,32,uiRoot,Theme.PANEL);
+        selectionText = label(viewX+8,78,viewW-240,"VIEWPORT",uiRoot,12,Theme.ACCENT);
+        button(viewX+viewW-220,74,45,24,"-",function() setZoom(camGame.zoom/1.2),uiRoot);
+        zoomText = label(viewX+viewW-170,78,66,"",uiRoot,12);
+        button(viewX+viewW-105,74,43,24,"+",function() setZoom(camGame.zoom*1.2),uiRoot);
+        button(viewX+viewW-57,74,51,24,"Fit",fitCamera,uiRoot,"normal",12);
+        box(viewX,bottomY-39,viewW,39,uiRoot);
+        button(viewX+5,bottomY-33,94,27,"Focus",focusSelected,uiRoot);
+        var snapButton:FlxButton = null;
+        snapButton = button(viewX+104,bottomY-33,96,27,"Snap OFF",function() {
+            snap = !snap; snapButton.label.text = snap ? "Snap ON" : "Snap OFF";
+        },uiRoot);
+        var gridButton:FlxButton = null;
+        gridButton = button(viewX+205,bottomY-33,94,27,"Grid ON",function() {
+            grid.visible = !grid.visible; gridButton.label.text = grid.visible ? "Grid ON" : "Grid OFF";
+        },uiRoot);
+        label(viewX+307,bottomY-28,viewW-310,"Space+drag: pan",uiRoot,11,Theme.MUTED);
+
+        box(rightX,70,rightW,bottomY-70,uiRoot);
+        var names = ["Object","Stage","Animation"];
+        var tw = Std.int((rightW-24)/3);
+        for (i in 0...3) {
+            var t = i;
+            tabs.push(button(rightX+8+i*(tw+4),77,tw,28,names[i],function() switchTab(t),uiRoot,"tab",12));
+            var group = new FlxGroup();
+            uiRoot.add(group);
+            panels.push(group);
+        }
+        buildObjectPanel();
+        buildStagePanel();
+        buildAnimationPanel();
+        box(0,bottomY+4,FlxG.width,33,uiRoot,Theme.BG);
+        status = label(12,bottomY+11,FlxG.width-24,"",uiRoot,13,Theme.MUTED);
+    }
+
+    function buildObjectPanel():Void {
+        var g = panels[0];
+        var x = rightX+12;
+        var w = rightW-24;
+        var h = Std.int((w-10)/2);
+        field("name","OBJECT ID / getObject(id)",x,114,w,g,0);
+        field("image","IMAGE PATH (no .png)",x,161,w-79,g,0);
+        button(x+w-73,176,73,25,"Browse",openImages,g,"normal",12);
+        field("x","X",x,208,h,g,0); field("y","Y",x+h+10,208,h,g,0);
+        field("sx","SCALE X",x,255,h,g,0); field("sy","SCALE Y",x+h+10,255,h,g,0);
+        field("px","PARALLAX X",x,302,h,g,0); field("py","PARALLAX Y",x+h+10,302,h,g,0);
+        field("alpha","ALPHA (0 - 1)",x,349,h,g,0); field("angle","ANGLE",x+h+10,349,h,g,0);
+        check("foreground","Foreground",x,400,h,g,0);
+        check("aa","Antialiasing",x+h+10,400,h,g,0);
+        check("visible","Visible",x,432,h,g,0);
+        check("flipX","Flip X",x+h+10,432,h,g,0);
+        check("flipY","Flip Y",x,464,h,g,0);
+        button(x,502,h,29,"Move earlier",function() reorder(-1),g);
+        button(x+h+10,502,h,29,"Move later",function() reorder(1),g);
+        button(x,bottomY-44,w,31,"Apply Object",apply,g,"primary");
+        label(x,541,w,"Foreground draws over characters.",g,11,Theme.MUTED);
+    }
+
+    function buildStagePanel():Void {
+        var g = panels[1];
+        var x = rightX+12;
+        var w = rightW-24;
+        var h = Std.int((w-10)/2);
+        field("stageID","STAGE ID / JSON FILENAME",x,114,w,g,1);
+        field("defaultZoom","DEFAULT CAMERA ZOOM",x,161,w,g,1);
+        var names = ["PLAYER","GF","OPPONENT"];
+        for (i in 0...3) {
+            var y = 212+i*100;
+            field("char"+i,names[i]+" PREVIEW CHARACTER ID",x,y,w,g,1);
+            field("roleX"+i,"X",x,y+44,h,g,1); field("roleY"+i,"Y",x+h+10,y+44,h,g,1);
+        }
+        sourceText = label(x,516,w,"",g,11,Theme.EVENT);
+        label(x,539,w,"Cast IDs are preview only.",g,11,Theme.MUTED);
+        button(x,bottomY-44,w,31,"Apply Stage",apply,g,"primary");
+    }
+
+    function buildAnimationPanel():Void {
+        var g = panels[2];
+        var x = rightX+12;
+        var w = rightW-24;
+        var h = Std.int((w-10)/2);
+        animInfo = label(x,115,w,"",g,14,Theme.ACCENT);
+        button(x,141,h,27,"Previous",function() cycleAnimation(-1),g);
+        button(x+h+10,141,h,27,"Next",function() cycleAnimation(1),g);
+        field("anim","ANIMATION ID",x,179,w,g,2);
+        field("prefix","SPARROW XML PREFIX",x,226,w,g,2);
+        field("fps","FPS",x,273,h,g,2);
+        check("loop","Loop",x+h+10,290,h,g,2);
+        field("indices","INDICES (comma separated / optional)",x,320,w,g,2);
+        check("startup","Play on stage load",x,367,w,g,2);
+        button(x,405,h,29,"+ New",newAnimation,g);
+        button(x+h+10,405,h,29,"Delete",deleteAnimation,g,"danger");
+        button(x,443,h,29,"Play",playAnimation,g);
+        button(x+h+10,443,h,29,"Stop",function() {
+            var s = selectedSprite();
+            if (s != null) s.animation.pause();
+        },g);
+        label(x,487,w,"Animated sprites use PNG + XML.",g,11,Theme.MUTED);
+        button(x,bottomY-44,w,31,"Apply Animation",apply,g,"primary");
+    }
+
+    function short(text:String,n:Int):String {
+        if (text == null) return "";
+        return text.length > n ? text.substr(0,n-3)+"..." : text;
+    }
+    function message(value:String,error:Bool = false):Void {
+        status.text = short(value,Std.int((FlxG.width-24)/8));
+        status.color = error ? Theme.DANGER : Theme.ACCENT;
+        if (error) Logger.warn("Stage editor: "+value); else Logger.info("Stage editor: "+value);
+    }
+    function signature():String {
+        var keys = [for (k in fieldTabs.keys()) if (fieldTabs.get(k)==tab) k];
+        keys.sort(Reflect.compare);
+        return haxe.Json.stringify([for (k in keys) inputs.exists(k)
+            ? inputs.get(k).text : Std.string(checks.get(k).checked)]);
+    }
+    function hasDraft():Bool return signature()!=formBaseline;
+    function snapshot():String return haxe.Json.stringify({id:stageID,stage:data});
+    function dirty():Bool return docSnapshot!=saved || hasDraft();
+    function clearFocus():Void {
+        for (f in inputs) f.hasFocus=false;
+        if (browserSearch!=null) browserSearch.hasFocus=false;
+    }
+    function focused():Bool {
+        for (f in inputs) if (f.hasFocus) return true;
+        return browserSearch!=null && browserSearch.hasFocus;
+    }
+    function refreshTitle():Void {
+        var next = short(stageID,25)+(dirty() ? " *" : "");
+        if (title.text!=next) title.text=next;
+        undoButton.alpha = undoStack.length>0 || hasDraft() ? 1 : 0.5;
+        redoButton.alpha = redoStack.length>0 ? 1 : 0.5;
+    }
+    function checkpoint(before:String):Void {
+        var after = snapshot();
+        if (before!=after) {
+            undoStack.push(before);
+            if (undoStack.length>60) undoStack.shift();
+            redoStack=[];
+        }
+        docSnapshot=after;
+        refreshTitle();
+    }
+    function restore(serialized:String):Void {
+        var raw:Dynamic=haxe.Json.parse(serialized);
+        data=StageDocument.parse(haxe.Json.stringify(raw.stage));
+        stageID=raw.id;
+        docSnapshot=snapshot();
+        if (selected>=data.objects.length) selected=data.objects.length-1;
+        animationIndex=-1;
+        rebuildScene();
+        syncForm();
+    }
+    function undo():Void {
+        clearFocus();
+        if (hasDraft()) {syncForm();message("Unapplied input reverted");return;}
+        if (undoStack.length==0) return;
+        redoStack.push(docSnapshot);
+        restore(undoStack.pop());
+        message("Undo");
+    }
+    function redo():Void {
+        if (hasDraft() || redoStack.length==0) return;
+        undoStack.push(docSnapshot);
+        restore(redoStack.pop());
+        message("Redo");
+    }
+
+    function current():StageObject return selected>=0 && selected<data.objects.length ? data.objects[selected] : null;
+    function selectedSprite():FlxSprite return selected>=0 ? sprites[selected] : characters[role];
+    function currentAnimation():StageAnimation {
+        var o=current();
+        return o!=null && o.animation!=null && animationIndex>=0 && animationIndex<o.animation.length
+            ? o.animation[animationIndex] : null;
+    }
+
+    function installDocument(next:StageData,id:String,source:String,script:String):Void {
+        clearFocus();
+        data=next;
+        stageID=id;
+        sourceLabel=source;
+        scriptPath=script;
+        selected=data.objects.length>0 ? 0 : -1;
+        role=0;
+        tab=selected>=0 ? 0 : 1;
+        animationIndex=-1;
+        firstRow=0;
+        undoStack=[];
+        redoStack=[];
+        docSnapshot=snapshot();
+        saved=docSnapshot;
+        rebuildScene();
+        syncForm();
+        fitCamera();
+        var note=script!=null ? " | HScript runs in PlayState only" : "";
+        message("Loaded "+id+" | "+data.objects.length+" objects"+note);
+    }
+
+    function destroyGroup(g:FlxGroup):Void {
+        var old=g.members.copy();
+        g.clear();
+        for (m in old) if (m!=null) m.destroy();
+    }
+    function makeObject(i:Int):FlxSprite {
+        var obj=data.objects[i];
+        try {
+            var s=Stage.createSprite(obj);
+            previewErrors.remove(i);
+            s.cameras=[camGame];
+            s.ID=i;
+            return s;
+        } catch (e:Dynamic) {
+            previewErrors.set(i,Std.string(e));
+            Logger.warn("Stage preview: "+obj.name+" | "+e);
+            var s=new FlxSprite().makeGraphic(110,70,0xFFE66881);
+            s.setPosition(obj.position[0],obj.position[1]);
+            s.scrollFactor.set(obj.scrollFactorX==null ? obj.scrollFactor : obj.scrollFactorX,
+                obj.scrollFactorY==null ? obj.scrollFactor : obj.scrollFactorY);
+            s.alpha=0.65;
+            s.cameras=[camGame];
+            return s;
+        }
+    }
+    function reorderLayers():Void {
+        backLayer.clear();
+        frontLayer.clear();
+        for (i in 0...sprites.length) {
+            if (data.objects[i].layer==1) frontLayer.add(sprites[i]); else backLayer.add(sprites[i]);
+        }
+    }
+    function rebuildObjects():Void {
+        destroyGroup(backLayer);
+        destroyGroup(frontLayer);
+        sprites=[];
+        previewErrors=new Map();
+        for (i in 0...data.objects.length) sprites.push(makeObject(i));
+        reorderLayers();
+    }
+    function rebuildCharacters():Void {
+        destroyGroup(characterLayer);
+        characters=[null,null,null];
+        characterIDs=data.previewCharacters==null ? ["bf","gf","dad"] : data.previewCharacters.copy();
+        // Matches the normal PlayState order: GF, player, opponent.
+        for (r in [1,0,2]) {
+            try {
+                var c=new Character(0,0,characterIDs[r],r==0,true);
+                c.cameras=[camGame];
+                if (c.animation.getByName("idle")!=null) c.playAnim("idle",true);
+                else if (c.animation.getByName("danceLeft")!=null) c.playAnim("danceLeft",true);
+                else if (c.animationsArray.length>0) c.playAnim(c.animationsArray[0].anim,true);
+                if (r==1 && characterIDs[r]!="nene") c.scrollFactor.set(0.95,0.95);
+                characters[r]=c;
+                characterLayer.add(c);
+            } catch (e:Dynamic) {
+                Logger.warn("Cannot preview character "+characterIDs[r]+": "+e);
+            }
+        }
+        positionCharacters();
+    }
+    function positionCharacters():Void {
+        for (r in 0...3) {
+            var c=characters[r];
+            if (c==null) continue;
+            var p=StageDocument.rolePosition(data,r);
+            c.setPosition(p[0]+c.characterOffset[0],p[1]+c.characterOffset[1]);
+        }
+    }
+    function rebuildScene():Void {rebuildObjects();rebuildCharacters();}
+    function replaceSprite(i:Int):Void {
+        var old=sprites[i];
+        backLayer.remove(old,true);
+        frontLayer.remove(old,true);
+        old.destroy();
+        sprites[i]=makeObject(i);
+        reorderLayers();
+    }
+
+    function refreshRows():Void {
+        firstRow=Std.int(StageDocument.clamp(firstRow,0,Math.max(0,data.objects.length-rows.length)));
+        for (i in 0...rows.length) {
+            var index=firstRow+i;
+            var b=rows[i];
+            b.visible=b.active=index<data.objects.length;
+            if (b.visible) {
+                var o=data.objects[index];
+                var pre=(previewErrors.exists(index) ? "! " : "")+(o.layer==1 ? "FG " : "BG ");
+                b.label.text=short(pre+o.name,Std.int((leftW-24)/7.5));
+                b.label.color=index==selected ? Theme.ACCENT : previewErrors.exists(index) ? Theme.DANGER : Theme.TEXT;
+                b.color=index==selected ? 0xFF89C9C4 : Theme.TEXT;
+            }
+        }
+        var labels=["PLAYER","GF","OPPONENT"];
+        for (i in 0...3) {
+            roleButtons[i].label.text=short(labels[i]+" / "+characterIDs[i],Std.int((leftW-24)/7.5));
+            roleButtons[i].label.color=selected<0 && role==i ? Theme.ACCENT : Theme.TEXT;
+            roleButtons[i].color=selected<0 && role==i ? 0xFF89C9C4 : Theme.TEXT;
+        }
+        rowInfo.text=data.objects.length==0 ? "No objects yet" :
+            (firstRow+1)+"-"+Std.int(Math.min(firstRow+rows.length,data.objects.length))+" / "+data.objects.length;
+    }
+    function pageRows(delta:Int):Void {firstRow+=delta;refreshRows();}
+    function showSelected():Void {
+        if (selected<firstRow) firstRow=Std.int(Math.max(0,selected));
+        else if (selected>=firstRow+rows.length) firstRow=selected-rows.length+1;
+    }
+    function syncForm():Void {
+        clearFocus();
+        var o=current();
+        for (i in 0...panels.length) {
+            panels[i].visible=i==tab;
+            panels[i].active=i==tab && (i==1 || o!=null);
+            tabs[i].label.color=i==tab ? Theme.ACCENT : Theme.TEXT;
+            tabs[i].color=i==tab ? 0xFF89C9C4 : Theme.TEXT;
+        }
+        if (o!=null) {
+            setField("name",o.name);setField("image",o.image);
+            setField("x",o.position[0]);setField("y",o.position[1]);
+            setField("sx",o.scaleX==null ? o.scale : o.scaleX);
+            setField("sy",o.scaleY==null ? o.scale : o.scaleY);
+            setField("px",o.scrollFactorX==null ? o.scrollFactor : o.scrollFactorX);
+            setField("py",o.scrollFactorY==null ? o.scrollFactor : o.scrollFactorY);
+            setField("alpha",o.alpha);setField("angle",o.angle==null ? 0 : o.angle);
+            setCheck("foreground",o.layer==1);setCheck("aa",o.antialiasing);
+            setCheck("visible",o.visible!=false);setCheck("flipX",o.flipX==true);setCheck("flipY",o.flipY==true);
+        } else {
+            for (k in ["name","image","x","y","sx","sy","px","py","alpha","angle"]) setField(k,"");
+            for (k in ["foreground","aa","visible","flipX","flipY"]) setCheck(k,false);
+        }
+        setField("stageID",stageID);
+        setField("defaultZoom",data.defaultCamZoom);
+        for (r in 0...3) {
+            var p=StageDocument.rolePosition(data,r);
+            setField("roleX"+r,p[0]);setField("roleY"+r,p[1]);setField("char"+r,characterIDs[r]);
+        }
+        sourceText.text=short(sourceLabel+(scriptPath!=null ? " + HScript" : ""),Std.int((rightW-24)/6));
+        var a=currentAnimation();
+        setField("anim",a==null ? "idle" : a.anim);
+        setField("prefix",a==null ? "" : a.name);
+        setField("fps",a==null ? 24 : a.fps);
+        setField("indices",a==null || a.indices==null ? "" : a.indices.join(","));
+        setCheck("loop",a==null || a.loop);
+        setCheck("startup",a==null ? o==null || o.animation==null || o.animation.length==0 :
+            o.startAnimation==a.anim || ((o.startAnimation==null || o.startAnimation=="") && animationIndex==0));
+        animInfo.text=o==null ? "Select an object" : (a==null ? "New animation" : (animationIndex+1)+" / "+o.animation.length+"  "+short(a.anim,24));
+        showSelected();refreshRows();
+        selectionText.text=o==null ? "VIEW / "+["PLAYER","GF","OPPONENT"][role] :
+            short(o.name+"  "+(o.layer==1 ? "FG" : "BG"),Std.int((viewW-245)/7));
+        formBaseline=signature();
+        refreshTitle();
+    }
+
+    function chooseObject(i:Int):Bool {
+        if (!applyForm()) return false;
+        if (selected==i && tab!=1) return true;
+        selected=i;
+        animationIndex=data.objects[i].animation!=null && data.objects[i].animation.length>0 ? 0 : -1;
+        if (tab==1) tab=0;
+        syncForm();
+        if (previewErrors.exists(i)) message(data.objects[i].name+": "+previewErrors.get(i),true);
+        return true;
+    }
+    function chooseRole(r:Int):Bool {
+        if (!applyForm()) return false;
+        selected=-1;role=r;tab=1;syncForm();
+        return true;
+    }
+    function switchTab(t:Int):Void {
+        if (!applyForm()) return;
+        if (t!=1 && current()==null) {message("Select or add a stage object",true);return;}
+        tab=t;
+        if (t==2 && currentAnimation()==null && current().animation!=null && current().animation.length>0)
+            animationIndex=0;
+        syncForm();
+    }
+    function readNumber(key:String,low:Float=-100000,high:Float=100000):Float {
+        var text=getField(key);
+        if (!(~/^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)$/.match(text))) throw "Invalid number: "+key;
+        var v=Std.parseFloat(text);
+        if (!Math.isFinite(v) || v<low || v>high) throw "Invalid range: "+key+" ("+low+" to "+high+")";
+        return v;
+    }
+    function required(key:String):String {
+        var value=getField(key);
+        if (value=="") throw "Missing "+key;
+        return value;
+    }
+    function apply():Void {
+        // Explicit apply can create the first animation even when defaults did not change.
+        if (applyForm(tab==2 && currentAnimation()==null) && !(selected>=0 && previewErrors.exists(selected)))
+            message("Applied "+["object","stage","animation"][tab]);
+    }
+    function applyForm(force:Bool=false):Bool {
+        if (!hasDraft() && !force) return true;
+        var before=docSnapshot;
+        try {
+            switch(tab) {
+                case 0:
+                    var o=current();
+                    if (o==null) return true;
+                    // Validate all input before mutating the document.
+                    var name=required("name");
+                    if (StageDocument.uniqueName(data.objects,name,selected)!=name) throw "Object ID already exists";
+                    var image=required("image");
+                    var pos=[readNumber("x"),readNumber("y")];
+                    var sx=readNumber("sx",0.01,100);
+                    var sy=readNumber("sy",0.01,100);
+                    var px=readNumber("px",-20,20);
+                    var py=readNumber("py",-20,20);
+                    var a=readNumber("alpha",0,1);
+                    var angle=readNumber("angle",-3600,3600);
+                    var reload=image!=o.image || previewErrors.exists(selected);
+                    o.name=name;o.image=image;o.position=pos;
+                    o.scale=sx;o.scrollFactor=px;
+                    if (sx==sy) {Reflect.deleteField(o,"scaleX");Reflect.deleteField(o,"scaleY");}
+                    else {o.scaleX=sx;o.scaleY=sy;}
+                    if (px==py) {Reflect.deleteField(o,"scrollFactorX");Reflect.deleteField(o,"scrollFactorY");}
+                    else {o.scrollFactorX=px;o.scrollFactorY=py;}
+                    o.alpha=a;o.angle=angle;o.layer=checked("foreground")?1:0;
+                    o.antialiasing=checked("aa");o.visible=checked("visible");
+                    o.flipX=checked("flipX");o.flipY=checked("flipY");
+                    if (reload) replaceSprite(selected);
+                    else {Stage.applyTransform(sprites[selected],o);reorderLayers();}
+                case 1:
+                    var id=required("stageID");
+                    if (!(~/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.match(id))) throw "Use a simple stage ID without folders";
+                    var zoom=readNumber("defaultZoom",0.05,10);
+                    var ids=[for (i in 0...3) required("char"+i)];
+                    var positions=[for (i in 0...3) [readNumber("roleX"+i),readNumber("roleY"+i)]];
+                    var reload=ids.join("|")!=characterIDs.join("|");
+                    stageID=id;data.defaultCamZoom=zoom;
+                    data.bfPosition=positions[0];data.gfPosition=positions[1];data.dadPosition=positions[2];
+                    if (reload) data.previewCharacters=ids;
+                    if (reload) rebuildCharacters();else positionCharacters();
+                case 2:
+                    var o=current();
+                    if (o==null) return true;
+                    var name=required("anim");
+                    var prefix=required("prefix");
+                    var fps=readNumber("fps",1,240);
+                    if (fps!=Math.floor(fps)) throw "FPS must be an integer";
+                    var indices:Array<Int>=[];
+                    if (getField("indices")!="") for (part in getField("indices").split(",")) {
+                        if (!(~/^[0-9]+$/.match(part.trim()))) throw "Indices must be non-negative integers";
+                        var n=Std.parseInt(part.trim());if (n==null || n<0) throw "Invalid animation index";
+                        indices.push(n);
+                    }
+                    var list=o.animation==null ? [] : o.animation;
+                    for (i in 0...list.length) if (i!=animationIndex && list[i].anim==name) throw "Animation ID already exists";
+                    var old=currentAnimation();
+                    var oldName=old==null ? null : old.anim;
+                    var a:StageAnimation=old==null ? {anim:name,name:prefix,fps:Std.int(fps),loop:checked("loop"),indices:indices} : old;
+                    a.anim=name;a.name=prefix;a.fps=Std.int(fps);a.loop=checked("loop");a.indices=indices;
+                    if (old==null) {list.push(a);animationIndex=list.length-1;}
+                    o.animation=list;
+                    if (checked("startup")) o.startAnimation=name;
+                    else if (oldName!=null && o.startAnimation==oldName) Reflect.deleteField(o,"startAnimation");
+                    replaceSprite(selected);
+            }
+        } catch (e:Dynamic) {message(Std.string(e),true);return false;}
+        checkpoint(before);
+        syncForm();
+        if (selected>=0 && previewErrors.exists(selected)) message(previewErrors.get(selected),true);
+        return true;
+    }
+
+    function addObject():Void {
+        if (!applyForm()) return;
+        var before=docSnapshot;
+        var o=StageDocument.newObject(StageDocument.uniqueName(data.objects,"sprite"),"");
+        o.position=[camGame.scroll.x+viewW/2,camGame.scroll.y+viewH/2];
+        data.objects.push(o);
+        selected=data.objects.length-1;
+        sprites.push(makeObject(selected));
+        reorderLayers();
+        tab=0;animationIndex=-1;checkpoint(before);syncForm();
+        message("Enter an image path then Apply Object. PNG or Sparrow PNG + XML.");
+    }
+    function duplicateObject():Void {
+        if (current()==null || !applyForm()) return;
+        var before=docSnapshot;
+        var o:StageObject=cast haxe.Json.parse(haxe.Json.stringify(current()));
+        o.name=StageDocument.uniqueName(data.objects,o.name);
+        o.position=[o.position[0]+20,o.position[1]+20];
+        data.objects.push(o);selected=data.objects.length-1;
+        sprites.push(makeObject(selected));reorderLayers();
+        animationIndex=-1;tab=0;checkpoint(before);syncForm();message("Duplicated "+o.name);
+    }
+    function deleteObject():Void {
+        if (current()==null) return;
+        // A placeholder with an incomplete image can still be deleted.
+        askConfirmation("Delete "+short(current().name,32)+"?",function() {
+            var before=docSnapshot;
+            data.objects.splice(selected,1);
+            selected=Std.int(Math.min(selected,data.objects.length-1));
+            animationIndex=-1;
+            if (selected<0) tab=1;
+            rebuildObjects();checkpoint(before);syncForm();message("Object deleted");
+        });
+    }
+    function reorder(delta:Int):Void {
+        if (current()==null || !applyForm()) return;
+        var next=selected+delta;
+        if (next<0 || next>=data.objects.length) return;
+        var before=docSnapshot;
+        var o=data.objects[selected];
+        data.objects[selected]=data.objects[next];data.objects[next]=o;
+        var sprite=sprites[selected];
+        sprites[selected]=sprites[next];sprites[next]=sprite;
+        var oldError=previewErrors.get(selected);
+        var nextError=previewErrors.get(next);
+        previewErrors.remove(selected);previewErrors.remove(next);
+        if (oldError!=null) previewErrors.set(next,oldError);
+        if (nextError!=null) previewErrors.set(selected,nextError);
+        sprites[selected].ID=selected;sprites[next].ID=next;
+        selected=next;reorderLayers();checkpoint(before);syncForm();
+        message("Layer order updated");
+    }
+
+    function newAnimation():Void {
+        if (current()==null || !applyForm()) return;
+        animationIndex=-1;syncForm();
+        message("Enter the XML prefix and Apply Animation");
+    }
+    function cycleAnimation(delta:Int):Void {
+        if (!applyForm()) return;
+        var o=current();
+        if (o==null || o.animation==null || o.animation.length==0) return;
+        animationIndex=(animationIndex+delta+o.animation.length)%o.animation.length;
+        syncForm();
+    }
+    function deleteAnimation():Void {
+        var a=currentAnimation();
+        if (a==null) return;
+        var before=docSnapshot;
+        var o=current();
+        o.animation.splice(animationIndex,1);
+        if (o.startAnimation==a.anim) Reflect.deleteField(o,"startAnimation");
+        animationIndex=Std.int(Math.min(animationIndex,o.animation.length-1));
+        if (o.animation.length==0) Reflect.deleteField(o,"animation");
+        replaceSprite(selected);checkpoint(before);syncForm();message("Animation deleted");
+    }
+    function playAnimation():Void {
+        if (!applyForm()) return;
+        var s=selectedSprite();
+        var a=currentAnimation();
+        if (a!=null && s!=null && s.animation.getByName(a.anim)!=null) {s.animation.play(a.anim,true);s.animation.resume();}
+        else message("No valid animation to preview",true);
+    }
+
+    function setZoom(z:Float):Void {
+        camGame.zoom=StageDocument.clamp(z,0.08,4);
+        zoomText.text=Math.round(camGame.zoom*100)+"%";
+    }
+    function fitCamera():Void {
+        setZoom(Math.min(viewW/FlxG.width,viewH/FlxG.height)*data.defaultCamZoom);
+        var pt=FlxPoint.get(640,360);
+        camGame.focusOn(pt);pt.put();
+    }
+    function focusSelected():Void {
+        var s=selectedSprite();
+        if (s==null) return;
+        var bounds=visualBounds(s,selected);
+        var pt=FlxPoint.get(bounds[0]+bounds[2]/2,bounds[1]+bounds[3]/2);
+        camGame.focusOn(pt);pt.put();
+    }
+    function updateOutline():Void {
+        var s=selectedSprite();
+        for (line in outline) line.visible=s!=null;
+        if (s==null) return;
+        var bounds=visualBounds(s,selected);
+        var w=bounds[2];var h=bounds[3];
+        var thickness=2/camGame.zoom;
+        for (i in 0...4) {
+            var line=outline[i];
+            line.scrollFactor.set(s.scrollFactor.x,s.scrollFactor.y);
+            line.scale.set(i<2 ? w : thickness,i<2 ? thickness : h);
+            line.width=i<2 ? w : thickness;
+            line.height=i<2 ? thickness : h;
+            line.setPosition(bounds[0]+(i==3 ? w-thickness : 0),bounds[1]+(i==1 ? h-thickness : 0));
+        }
+    }
+    function visualBounds(s:FlxSprite,index:Int):Array<Float> {
+        var w=s.width;var h=s.height;
+        var x=s.x;var y=s.y;
+        if (index>=0 && !previewErrors.exists(index) && data.objects[index].positionMode!="topLeft") {
+            w=s.width*Math.abs(s.scale.x);h=s.height*Math.abs(s.scale.y);
+            x+=(s.width-w)/2;y+=(s.height-h)/2;
+        }
+        // Axis-aligned selection envelope; the actual sprite retains its rotation.
+        if (s.angle!=0) {
+            var a=s.angle*Math.PI/180;
+            var rw=Math.abs(w*Math.cos(a))+Math.abs(h*Math.sin(a));
+            var rh=Math.abs(w*Math.sin(a))+Math.abs(h*Math.cos(a));
+            x+=(w-rw)/2;y+=(h-rh)/2;w=rw;h=rh;
+        }
+        return [x,y,Math.max(w,2),Math.max(h,2)];
+    }
+    function hitObject(i:Int):Bool {
+        var s=sprites[i];
+        if (!s.visible || s.alpha<=0) return false;
+        var point=FlxG.mouse.getWorldPosition(camGame);
+        var bounds=visualBounds(s,i);
+        var x=point.x-camGame.scroll.x*(1-s.scrollFactor.x);
+        var y=point.y-camGame.scroll.y*(1-s.scrollFactor.y);
+        point.put();
+        return x>=bounds[0] && x<=bounds[0]+bounds[2] && y>=bounds[1] && y<=bounds[1]+bounds[3];
+    }
+    function beginDrag(mx:Float,my:Float):Void {
+        if (!applyForm()) return;
+        if (FlxG.keys.pressed.SPACE) {panning=true;dragX=mx;dragY=my;return;}
+        var hit=false;
+        var i=sprites.length;
+        while (i-- > 0) if (data.objects[i].layer==1 && hitObject(i)) {
+            hit=chooseObject(i);break;
+        }
+        if (!hit) for (r in [2,0,1]) {
+            var c=characters[r];
+            if (c!=null && c.visible && FlxG.mouse.overlaps(c,camGame)) {hit=chooseRole(r);break;}
+        }
+        if (!hit) {
+            i=sprites.length;
+            while (i-- > 0) if (data.objects[i].layer==0 && hitObject(i)) {
+                hit=chooseObject(i);break;
+            }
+        }
+        dragX=mx;dragY=my;
+        if (!hit) {panning=true;return;}
+        var pos=selected>=0 ? data.objects[selected].position : StageDocument.rolePosition(data,role);
+        startX=pos[0];startY=pos[1];dragSnapshot=docSnapshot;
+        dragging=true;
+    }
+    function moveSelected(x:Float,y:Float):Void {
+        var o=current();
+        var pos=o==null ? StageDocument.rolePosition(data,role) : o.position;
+        if (pos[0]==x && pos[1]==y) return;
+        pos[0]=x;pos[1]=y;
+        if (o!=null) {
+            sprites[selected].setPosition(x,y);setField("x",x);setField("y",y);
+        } else {
+            positionCharacters();setField("roleX"+role,x);setField("roleY"+role,y);
+        }
+        formBaseline=signature();
+    }
+    function updateDrag(mx:Float,my:Float):Void {
+        if (panning) {
+            if (!FlxG.mouse.pressed) panning=false;
+            else {
+                camGame.scroll.x-=(mx-dragX)/camGame.zoom;
+                camGame.scroll.y-=(my-dragY)/camGame.zoom;
+                dragX=mx;dragY=my;
+            }
+        }
+        if (!dragging) return;
+        if (!FlxG.mouse.pressed) {
+            dragging=false;checkpoint(dragSnapshot);syncForm();return;
+        }
+        var x=startX+(mx-dragX)/camGame.zoom;
+        var y=startY+(my-dragY)/camGame.zoom;
+        if (snap || FlxG.keys.pressed.SHIFT) {x=Math.round(x/10)*10;y=Math.round(y/10)*10;}
+        moveSelected(Math.round(x*100)/100,Math.round(y*100)/100);
+    }
+
+    function newStage():Void installDocument(StageDocument.blank(),"new-stage","New stage",null);
+    function catalog():Array<StageEntry> {
+        var result:Array<StageEntry>=[];
+        #if sys
+        var seen:Map<String,Bool>=new Map();
+        for (mod in ModPaths.getModFolders()) if (mod.enabled) {
+            var dir=ModPaths.modPath(mod.folder,"data/stages");
+            if (!ModPaths.isDirectory(dir)) continue;
+            try {
+                for (file in ModPaths.readDirectory(dir)) {
+                    var lower=file.toLowerCase();
+                    if (!lower.endsWith(".json") && !lower.endsWith(".hx")) continue;
+                    var id=file.substr(0,file.length-(lower.endsWith(".json")?5:3));
+                    if (seen.exists(id)) continue;
+                    seen.set(id,true);
+                    var json=ModPaths.data("stages/"+id);
+                    var script=ModPaths.script("data/stages/"+id);
+                    // Show exactly the resolution used by gameplay, including ZIP mods.
+                    var source=mod.folder;
+                    var path=json!=null ? json : script;
+                    if (path!=null) for (candidate in ModPaths.getModFolders()) if (candidate.enabled) {
+                        var exact=ModPaths.modPath(candidate.folder,"data/stages/"+id+(json!=null?".json":".hx"));
+                        if (path==exact) {source=candidate.folder;break;}
+                    }
+                    if (json!=null || script!=null) result.push({id:id,source:source,json:json,script:script});
+                }
+            } catch (e:Dynamic) {Logger.warn("Stage catalog "+mod.folder+": "+e);}
+        }
+        #end
+        result.sort(function(a,b) return Reflect.compare(a.id.toLowerCase(),b.id.toLowerCase()));
+        return result;
+    }
+    function buildBrowser():Void {
+        browser=new FlxGroup();add(browser);
+        hud(new FlxSprite().makeGraphic(FlxG.width,FlxG.height,0xD60B111B),browser);
+        var w=Std.int(Math.min(620,FlxG.width-40));
+        var x=Std.int((FlxG.width-w)/2);
+        var y=Std.int((FlxG.height-504)/2);
+        box(x,y,w,504,browser);
+        browserTitle=label(x+16,y+12,w-32,"OPEN STAGE",browser,20);
+        browserHint=label(x+16,y+46,w-32,"Search enabled mods / folders / ZIP archives",browser,12,Theme.MUTED);
+        browserSearch=hud(Theme.input(x+16,y+66,w-32,"",15),browser);
+        for (i in 0...9) {
+            var row=i;
+            browserRows.push(button(x+16,y+107+i*33,w-32,29,"",function() {
+                var index=browserPage+row;
+                if (index>=filtered.length) return;
+                var entry=filtered[index];
+                closeBrowser();
+                if (imageBrowser) {
+                    setField("image",entry.id);
+                    message("Selected "+entry.id+" | Apply Object to update preview");
+                } else askDiscard("Open "+short(entry.id,30)+"?",function() openEntry(entry));
+            },browser,"tab",13));
+        }
+        browserInfo=label(x+16,y+409,w-32,"",browser,12,Theme.MUTED);
+        button(x+16,y+449,100,33,"Previous",function(){browserPage-=9;renderBrowser();},browser);
+        button(x+122,y+449,100,33,"Next",function(){browserPage+=9;renderBrowser();},browser);
+        button(x+w-120,y+449,104,33,"Cancel",closeBrowser,browser);
+        browser.visible=browser.active=false;
+    }
+    function openBrowser():Void {
+        imageBrowser=false;
+        browserTitle.text="OPEN STAGE";
+        browserHint.text="Search enabled mods / folders / ZIP archives";
+        showBrowser(catalog());
+    }
+
+    function openImages():Void {
+        if (current()==null) return;
+        imageBrowser=true;
+        browserTitle.text="CHOOSE IMAGE";
+        browserHint.text="PNG assets from active mods and preload";
+        if (cachedImages!=null) {showBrowser(cachedImages);return;}
+        var found:Array<StageEntry>=[];
+        var seen:Map<String,Bool>=new Map();
+        #if sys
+        for (mod in ModPaths.getModFolders()) if (mod.enabled)
+            scanImages(mod.folder,"",0,found,seen);
+        #end
+        for (path in openfl.utils.Assets.list(openfl.utils.AssetType.IMAGE)) {
+            if (!path.startsWith("assets/images/") || !path.toLowerCase().endsWith(".png")) continue;
+            var id=path.substr("assets/images/".length,path.length-"assets/images/".length-4);
+            if (!seen.exists(id)) {seen.set(id,true);found.push({id:id,source:"preload",json:null,script:null});}
+        }
+        found.sort(function(a,b) return Reflect.compare(a.id.toLowerCase(),b.id.toLowerCase()));
+        cachedImages=found;
+        showBrowser(found);
+    }
+    #if sys
+    function scanImages(mod:String,relative:String,depth:Int,found:Array<StageEntry>,seen:Map<String,Bool>):Void {
+        if (depth>12 || found.length>=15000) return;
+        var path=ModPaths.modPath(mod,"images"+(relative=="" ? "" : "/"+relative));
+        if (!ModPaths.isDirectory(path)) return;
+        try {
+            for (file in ModPaths.readDirectory(path)) {
+                if (found.length>=15000) break;
+                var r=relative=="" ? file : relative+"/"+file;
+                var full=ModPaths.modPath(mod,"images/"+r);
+                if (ModPaths.isDirectory(full)) scanImages(mod,r,depth+1,found,seen);
+                else if (file.toLowerCase().endsWith(".png")) {
+                    var id=r.substr(0,r.length-4);
+                    if (!seen.exists(id)) {seen.set(id,true);found.push({id:id,source:mod,json:null,script:null});}
+                }
+            }
+        } catch(e:Dynamic) {Logger.warn("Image catalog "+path+": "+e);}
+    }
+    #end
+    function showBrowser(items:Array<StageEntry>):Void {
+        clearFocus();entries=items;browserPage=0;browserQuery="";browserSearch.text="";
+        filterBrowser();
+        uiRoot.active=false;browser.visible=browser.active=true;
+    }
+    function closeBrowser():Void {
+        clearFocus();browser.visible=browser.active=false;uiRoot.active=true;
+    }
+    function filterBrowser():Void {
+        var query=browserSearch.text.toLowerCase().trim();
+        filtered=entries.filter(function(e) return (e.id+" "+e.source).toLowerCase().indexOf(query)>=0);
+        renderBrowser();
+    }
+    function renderBrowser():Void {
+        browserPage=Std.int(StageDocument.clamp(browserPage,0,Math.max(0,filtered.length-browserRows.length)));
+        for (i in 0...browserRows.length) {
+            var b=browserRows[i];var index=browserPage+i;
+            b.visible=b.active=index<filtered.length;
+            if (b.visible) {
+                var e=filtered[index];
+                b.label.text=imageBrowser ? short(e.id,46)+"  |  "+short(e.source,20) :
+                    short(e.id,32)+"  |  "+short(e.source,20)+"  |  "+(e.json==null ? "SCRIPT" : e.script==null ? "JSON" : "JSON + HX");
+            }
+        }
+        browserInfo.text=filtered.length==0 ? (imageBrowser ? "No images found." : "No stages found. Enable a mod or import JSON.") : filtered.length+(imageBrowser ? " images | " : " stages | ")+(browserPage+1)+" - "+Std.int(Math.min(filtered.length,browserPage+browserRows.length));
+    }
+    function openEntry(e:StageEntry):Void {
+        #if sys
+        try {
+            var next=e.json==null ? StageDocument.blank() : StageDocument.parse(ModPaths.readContent(e.json));
+            installDocument(next,e.id,e.source,e.script);
+            if (e.json==null) message("Script-only stage: empty JSON workspace. Existing .hx is not edited.",true);
+        } catch (err:Dynamic) {message("Cannot open "+e.id+": "+err,true);}
+        #end
+    }
+
+    function buildConfirm():Void {
+        modal=new FlxGroup();add(modal);
+        hud(new FlxSprite().makeGraphic(FlxG.width,FlxG.height,0xD60B111B),modal);
+        var w=506;var x=Std.int((FlxG.width-w)/2);var y=Std.int((FlxG.height-150)/2);
+        box(x,y,w,150,modal);
+        label(x+16,y+12,w-32,"CONFIRM CHANGES",modal,20,Theme.EVENT);
+        confirmText=label(x+16,y+50,w-32,"",modal,13);
+        button(x+16,y+97,230,33,"Cancel",closeConfirm,modal);
+        button(x+260,y+97,230,33,"Discard / Continue",function(){
+            var cb=confirmAction;closeConfirm();if(cb!=null)cb();
+        },modal,"danger");
+        modal.visible=modal.active=false;
+    }
+    function askConfirmation(title:String,cb:Void->Void):Void {
+        clearFocus();confirmText.text=short(title,58);confirmAction=cb;
+        uiRoot.active=false;modal.visible=modal.active=true;
+    }
+    function askDiscard(title:String,cb:Void->Void):Void {
+        if (dirty()) askConfirmation(title+" Unsaved changes.",cb);else cb();
+    }
+    function closeConfirm():Void {
+        modal.visible=modal.active=false;uiRoot.active=true;confirmAction=null;
+    }
+
+    function saveFile():Void {
+        if (!applyForm()) return;
+        for (o in data.objects) if (o.image=="") {message("Set the image path for "+o.name,true);return;}
+        if (scriptPath!=null && data.objects.length==0) {
+            askConfirmation("Export empty JSON alongside HScript?",startSave);
+        } else {
+            var broken=false;
+            for (key in previewErrors.keys()) {broken=true;break;}
+            if (broken) askConfirmation("Export with missing graphics / animations?",startSave);
+            else startSave();
+        }
+    }
+    function startSave():Void {
+        clearFocus();
+        saveSnapshot=docSnapshot;
+        _file=new FileReference();
+        _file.addEventListener(Event.COMPLETE,onSaveComplete);
+        _file.addEventListener(Event.CANCEL,onFileCancel);
+        _file.addEventListener(IOErrorEvent.IO_ERROR,onFileError);
+        uiRoot.active=false;
+        try {_file.save(StageDocument.stringify(data,true),stageID+".json");}
+        catch(e:Dynamic){cleanFile();message("Save failed: "+e,true);}
+    }
+    function importFile():Void {
+        clearFocus();_file=new FileReference();
+        _file.addEventListener(Event.SELECT,onFileSelect);
+        _file.addEventListener(Event.COMPLETE,onLoadComplete);
+        _file.addEventListener(Event.CANCEL,onFileCancel);
+        _file.addEventListener(IOErrorEvent.IO_ERROR,onFileError);
+        uiRoot.active=false;
+        try {if (!_file.browse([new FileFilter("Stage JSON","*.json")])) cleanFile();}
+        catch(e:Dynamic){cleanFile();message("Import failed: "+e,true);}
+    }
+    function onFileSelect(_:Event):Void {
+        try {_file.load();}catch(e:Dynamic){cleanFile();message("Import failed: "+e,true);}
+    }
+    function onLoadComplete(_:Event):Void {
+        try {
+            var id=haxe.io.Path.withoutExtension(_file.name);
+            id=~/[^A-Za-z0-9_.-]/g.replace(id,"-");
+            if (id=="" || id=="." || id=="..") id="imported-stage";
+            _file.data.position=0;
+            var next=StageDocument.parse(_file.data.readUTFBytes(_file.data.length));
+            cleanFile();installDocument(next,id,"Imported JSON",null);
+        } catch(e:Dynamic){cleanFile();message("Invalid stage JSON: "+e,true);}
+    }
+    function onSaveComplete(_:Event):Void {
+        saved=saveSnapshot;cleanFile();refreshTitle();
+        message("JSON saved. Install in mods/<mod>/data/stages/; chart stage = "+stageID);
+    }
+    function onFileCancel(_:Event):Void {cleanFile();message("File dialog cancelled");}
+    function onFileError(_:IOErrorEvent):Void {cleanFile();message("File operation failed",true);}
+    function cleanFile():Void {
+        if (_file==null) return;
+        _file.removeEventListener(Event.COMPLETE,onLoadComplete);
+        _file.removeEventListener(Event.COMPLETE,onSaveComplete);
+        _file.removeEventListener(Event.SELECT,onFileSelect);
+        _file.removeEventListener(Event.CANCEL,onFileCancel);
+        _file.removeEventListener(IOErrorEvent.IO_ERROR,onFileError);
+        _file=null;uiRoot.active=true;
+    }
+    function requestExit():Void {
+        askDiscard("Leave Stage Editor?",function(){
+            leaving=true;clearFocus();FlxG.mouse.visible=false;
+            system.StateTransition.switchTo(new states.editors.EditorMenuState());
+            FlxG.sound.playMusic(TitleState.freakyMenu);
+        });
+    }
+
+    override function update(elapsed:Float):Void {
+        var wasFocused=focused();
+        var wasModal=modal.visible || browser.visible;
+        super.update(elapsed);
+        if (!editorReady || leaving || _file!=null || system.StateTransition.isBusy()) return;
+        if (modal.visible) {
+            if (FlxG.keys.justPressed.ESCAPE) closeConfirm();
+            return;
+        }
+        if (browser.visible) {
+            if (FlxG.keys.justPressed.ESCAPE) closeBrowser();
+            else if (browserQuery!=browserSearch.text) {
+                browserQuery=browserSearch.text;browserPage=0;filterBrowser();
+            }
+            return;
+        }
+        if (wasModal) return;
+        var mouse=FlxG.mouse.getScreenPosition(camHUD);
+        var inView=mouse.x>=viewX && mouse.x<viewX+viewW && mouse.y>=viewY && mouse.y<viewY+viewH;
+        if (FlxG.mouse.wheel!=0 && !dragging && !panning) {
+            if (inView) setZoom(camGame.zoom*Math.pow(1.15,FlxG.mouse.wheel));
+            else if (mouse.x<leftW+8 && mouse.y>=239 && mouse.y<bottomY-115)
+                pageRows(-FlxG.mouse.wheel);
+        }
+        if (FlxG.mouse.justPressed && inView) beginDrag(mouse.x,mouse.y);
+        updateDrag(mouse.x,mouse.y);
+        mouse.put();
+        updateOutline();
+        refreshTitle();
+        if (dragging || panning || wasFocused || focused()) {
+            if (FlxG.keys.justPressed.ENTER) apply();
+            if (FlxG.keys.justPressed.ESCAPE) clearFocus();
+            return;
+        }
+        if (FlxG.keys.justPressed.ESCAPE) requestExit();
+        if (FlxG.keys.pressed.CONTROL) {
+            if (FlxG.keys.justPressed.S) saveFile();
+            if (FlxG.keys.justPressed.Z) {if (FlxG.keys.pressed.SHIFT) redo();else undo();}
+            if (FlxG.keys.justPressed.Y) redo();
+            if (FlxG.keys.justPressed.D) duplicateObject();
+        } else {
+            if (FlxG.keys.justPressed.DELETE) deleteObject();
+            if (FlxG.keys.justPressed.F) focusSelected();
+            if (FlxG.keys.justPressed.ENTER) apply();
+            var step=FlxG.keys.pressed.SHIFT ? 10 : 1;
+            var dx=(FlxG.keys.justPressed.RIGHT ? step : 0)-(FlxG.keys.justPressed.LEFT ? step : 0);
+            var dy=(FlxG.keys.justPressed.DOWN ? step : 0)-(FlxG.keys.justPressed.UP ? step : 0);
+            if ((dx!=0 || dy!=0) && applyForm()) {
+                var before=docSnapshot;
+                var o=current();
+                var pos=o==null ? StageDocument.rolePosition(data,role) : o.position;
+                moveSelected(pos[0]+dx,pos[1]+dy);checkpoint(before);syncForm();
+            }
+        }
+    }
+    override public function destroy():Void {
+        cleanFile();confirmAction=null;clearFocus();
+        super.destroy();
+    }
 }

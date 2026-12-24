@@ -66,7 +66,7 @@ class ChartSongSelectState extends MusicBeatState {
         add(Theme.box(margin, 20, 4, 44, Theme.ACCENT, 0));
         add(Theme.text(margin + 16, 15, w - 260, "SELECT CHART", 30));
         add(Theme.text(margin + 17, 53, w - 260, "Choose a song and difficulty", 14, Theme.MUTED));
-        add(Theme.button(w - margin - 120, 25, 120, 36, "Back", requestBack));
+        add(Theme.button(w - margin - 120, 25, 120, 36, "ESC Back", requestBack));
 
         add(Theme.box(margin, top, leftW, panelH));
         add(Theme.text(margin + 16, top + 12, leftW - 32, "SONG LIBRARY", 20));

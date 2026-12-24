@@ -48,7 +48,7 @@ class EditorMenuState extends MusicBeatState
         add(Theme.box(margin, 20, 4, 44, Theme.ACCENT, 0));
         add(Theme.text(margin + 16, 15, width - margin * 2 - 150, "EDITOR MENU", 32));
         add(Theme.text(margin + 17, 52, width - margin * 2 - 150, "Choose a workspace", 14, Theme.MUTED));
-        add(Theme.button(width - margin - 120, 25, 120, 36, "Back", requestExit));
+        add(Theme.button(width - margin - 120, 25, 120, 36, "ESC Back", requestExit));
 
         makeCard(0, margin, top, cardW, cardH, "Chart Editor",
             "Edit notes, holds, events and timing.\nPreview or playtest your chart.", Theme.ACCENT);

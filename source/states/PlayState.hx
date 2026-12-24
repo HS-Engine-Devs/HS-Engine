@@ -1016,13 +1016,24 @@ class PlayState extends MusicBeatState
 		          }
               }
 
+		// Always clear the previous state's script-visible object map.
+		Stage.reset();
+		var customStageLoaded:Bool = false;
 		#if sys
-		if (ModPaths.exists(ModPaths.data("stages/" + SONG.stage))) {
-			new Stage(ModPaths.readContent(ModPaths.data("stages/" + SONG.stage)));
-			defaultCamZoom = Stage.stageZoom;
-			stageBg.alpha = 0;
-			stageFront.alpha = 0;
-			stageCurtains.alpha = 0;
+		var customStagePath = SONG.stage == null ? null : ModPaths.data("stages/" + SONG.stage);
+		if (ModPaths.exists(customStagePath)) {
+			try {
+				var customStage = new Stage(ModPaths.readContent(customStagePath));
+				customStageLoaded = customStage.valid;
+				if (customStageLoaded) {
+					defaultCamZoom = Stage.stageZoom;
+					if (stageBg != null) stageBg.alpha = 0;
+					if (stageFront != null) stageFront.alpha = 0;
+					if (stageCurtains != null) stageCurtains.alpha = 0;
+				}
+			} catch (e:Dynamic) {
+				Logger.error("Cannot load custom stage " + customStagePath + ": " + e);
+			}
 		}
 		#end
 
@@ -1064,7 +1075,7 @@ class PlayState extends MusicBeatState
 		gf.scrollFactor.set(0.95, 0.95);
 
 		#if sys
-		if (ModPaths.exists(ModPaths.data("stages/" + SONG.stage))) {
+		if (customStageLoaded) {
 			gf.x = Stage.gfPos[0];
 			gf.y = Stage.gfPos[1];
 		}
@@ -1102,7 +1113,7 @@ class PlayState extends MusicBeatState
 		dad = new Character(100, 100, SONG.player2);
 
         #if sys
-		if (ModPaths.exists(ModPaths.data("stages/" + SONG.stage))) {
+		if (customStageLoaded) {
 			dad.x = Stage.dadPos[0];
 			dad.y = Stage.dadPos[1];
 		}
@@ -1140,7 +1151,7 @@ class PlayState extends MusicBeatState
 		boyfriend = new Boyfriend(770, 100, SONG.player1);
 
         #if sys
-		if (ModPaths.exists(ModPaths.data("stages/" + SONG.stage))) {
+		if (customStageLoaded) {
 			boyfriend.x = Stage.bfPos[0];
 			boyfriend.y = Stage.bfPos[1];
 		}
@@ -1216,6 +1227,14 @@ class PlayState extends MusicBeatState
 
 		        //  gf.x = 1353 + gfPosOffset.x;
 				//  gf.y = 1090 + gfPosOffset.y;
+		}
+
+		// JSON positions are authoritative even when a chart reuses a stock song name.
+		if (customStageLoaded) {
+			gf.setPosition(Stage.gfPos[0] + gf.characterOffset[0], Stage.gfPos[1] + gf.characterOffset[1]);
+			dad.setPosition(Stage.dadPos[0] + dad.characterOffset[0], Stage.dadPos[1] + dad.characterOffset[1]);
+			boyfriend.setPosition(Stage.bfPos[0] + boyfriend.characterOffset[0], Stage.bfPos[1] + boyfriend.characterOffset[1]);
+			if (SONG.player2 == "gf") dad.setPosition(gf.x,gf.y);
 		}
 
 		gfGroup = new FlxTypedGroup<Character>();
@@ -1578,9 +1597,9 @@ class PlayState extends MusicBeatState
 		});
 
 		variables.set("removeStage", function() {
-            remove(stageBg);
-            remove(stageFront);
-            remove(stageCurtains);
+            if (stageBg != null) remove(stageBg);
+            if (stageFront != null) remove(stageFront);
+            if (stageCurtains != null) remove(stageCurtains);
 		});
 
 		variables.set("startVideo", function(videoFile:String) {
@@ -4753,6 +4772,7 @@ class PlayState extends MusicBeatState
             for (note in unspawnNotes) if (note != null) note.destroy();
             unspawnNotes = [];
         }
+        if (instance == this) Stage.reset();
         super.destroy();
 	}
 
