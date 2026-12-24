@@ -407,8 +407,11 @@ class ModScripts {
 	public var script:hscript.Expr;
 	public var interp = new Interp();
 	public var parser = new Parser();
+    public var scriptLog(default,null):ScriptLogContext;
+    var logKind:String;
 
-	public function new() {
+	public function new(kind:String = "script") {
+        logKind = kind;
         executeScript();
     }
 
@@ -421,6 +424,7 @@ class ModScripts {
         interp.allowPublicVariables = true;
 
 		interp.errorHandler = _errorHandler;
+        scriptLog = new ScriptLogContext(interp,parser,logKind);
 
 		interp.variables.set("Int", Int);
 		interp.variables.set("String", String);
@@ -485,17 +489,7 @@ class ModScripts {
         interp.variables.set("StringHelper", system.classes.StringHelper);
 
         interp.variables.set("importScript", function(path:String):Dynamic {
-            var scriptPath = ModPaths.script(path);
-            if (scriptPath == null) {
-                Logger.log("Error: could not resolve path '" + path + "'");
-            }
-            if (!ModPaths.exists(scriptPath)) {
-                Logger.log("Error: script not found at '" + scriptPath + "'");
-            }
-
-            var src = ModPaths.readContent(scriptPath);
-            var expr = parser.parseString(src);
-            return interp.execute(expr);
+            return scriptLog.importScript(path);
         });
 
         interp.variables.set("switchState", function(state:String):Bool {
@@ -568,10 +562,16 @@ class ModScripts {
         });
     }
 
-    public function loadScript(path:String):Void {
-        var scriptContent:String = ModPaths.readContent(path);
-        script = parser.parseString(scriptContent);
-        interp.execute(script);
+    public function loadScript(path:String):Bool {
+        var ok = scriptLog.loadFile(path);
+        script = scriptLog.lastExpression;
+        return ok;
+    }
+
+    public function runSource(source:String,path:String):Bool {
+        var ok = scriptLog.runSource(source,path);
+        script = scriptLog.lastExpression;
+        return ok;
     }
 
     /** A successful or intentionally asynchronous mod hook owns the transition.
@@ -598,30 +598,24 @@ class ModScripts {
         return true;
     }
 
-	public function callFunction(funcName:String, ?args:Array<Dynamic>):Dynamic {
-        if (interp == null) return null;
-        if (!interp.variables.exists(funcName)) return null;
+    public function callFunction(funcName:String, ?args:Array<Dynamic>):Dynamic {
+        if (interp == null || scriptLog == null) return null;
+        var result = scriptLog.call(funcName,args);
+        if (inMenuHook && !scriptLog.lastCallOK) menuHookError = true;
+        return result;
+    }
 
-        var func = interp.variables.get(funcName);
-        if (func != null && Reflect.isFunction(func)) return Reflect.callMethod(null, func, args);
-
-        return null;
-	}
-
-	private function _errorHandler(error:hscript.Expr.Error) {
+    private function _errorHandler(error:hscript.Expr.Error) {
         if (inMenuHook) menuHookError = true;
-		var fileName = error.origin;
-		var fn = '$fileName:${error.line}: ';
-		var err = error.toString();
-		if (err.startsWith(fn)) err = err.substr(fn.length);
-        Logger.log("Error: " + err);
-	}
+        scriptLog.reportError(error);
+    }
 }
 
 class ModScriptState extends MusicBeatState {
     public var scriptPath:String;
 	public var interp = new Interp();
 	public var parser = new Parser();
+    public var scriptLog(default,null):ScriptLogContext;
 
     override public function new(scriptPath:String) {
         super();
@@ -663,6 +657,7 @@ class ModScriptState extends MusicBeatState {
         interp.allowPublicVariables = true;
 
 		interp.errorHandler = _errorHandler;
+        scriptLog = new ScriptLogContext(interp,parser,"state");
 
 		interp.variables.set("Int", Int);
 		interp.variables.set("String", String);
@@ -734,17 +729,7 @@ class ModScriptState extends MusicBeatState {
 		interp.variables.set("curStep", curStep);
 
         interp.variables.set("importScript", function(path:String):Dynamic {
-            var scriptPath = ModPaths.script(path);
-            if (scriptPath == null) {
-                Logger.log("Error: could not resolve path '" + path + "'");
-            }
-            if (!ModPaths.exists(scriptPath)) {
-                Logger.log("Error: script not found at '" + scriptPath + "'");
-            }
-
-            var src = ModPaths.readContent(scriptPath);
-            var expr = parser.parseString(src);
-            return interp.execute(expr);
+            return scriptLog.importScript(path);
         });
 
         interp.variables.set("switchState", function(state:String):Bool {
@@ -820,31 +805,18 @@ class ModScriptState extends MusicBeatState {
     }
 
     public function loadScript():Void {
-        var scriptContent:String = ModPaths.readContent(scriptPath);
-        var classDef = parser.parseString(scriptContent);
-        interp.execute(classDef);
+        // Preserve the previous state-construction failure semantics: a bad
+        // state must not be reported as successfully opened by MenuRouter.
+        if (!scriptLog.loadFile(scriptPath)) throw "Could not load script: " + scriptPath;
     }
 
-	public function callFunction(funcName:String, ?args:Array<Dynamic>):Dynamic {
-		if (args == null)
-			args = [];
-		try {
-			var func:Dynamic = interp.variables.get(funcName);
-			if (func != null && Reflect.isFunction(func))
-				return Reflect.callMethod(null, func, args);
-		} catch (error:hscript.Expr.Error) {
-            _errorHandler(error);
-		}
-		return true;
-	}
+    public function callFunction(funcName:String, ?args:Array<Dynamic>):Dynamic {
+        return scriptLog.call(funcName,args,true);
+    }
 
-	private function _errorHandler(error:hscript.Expr.Error) {
-		var fileName = error.origin;
-		var fn = '$fileName:${error.line}: ';
-		var err = error.toString();
-		if (err.startsWith(fn)) err = err.substr(fn.length);
-        Logger.log("Error: " + err);
-	}
+    private function _errorHandler(error:hscript.Expr.Error) {
+        scriptLog.reportError(error);
+    }
 }
 
 class ModScriptSubstate extends MusicBeatSubstate {
@@ -853,13 +825,18 @@ class ModScriptSubstate extends MusicBeatSubstate {
     public var scriptPath:String;
 	public var interp = new Interp();
 	public var parser = new Parser();
+    public var scriptLog(default,null):ScriptLogContext;
 
     override public function new(scriptPath:String) {
         super();
 		instance = this;
         this.scriptPath = scriptPath;
         executeScript();
-        loadScript();
+        try { loadScript(); }
+        catch (error:Dynamic) {
+            if (instance == this) instance = null;
+            throw error;
+        }
         cameras = [FlxG.cameras.list[FlxG.cameras.list.length - 1]];
     }
 
@@ -896,6 +873,7 @@ class ModScriptSubstate extends MusicBeatSubstate {
         interp.allowPublicVariables = true;
 
 		interp.errorHandler = _errorHandler;
+        scriptLog = new ScriptLogContext(interp,parser,"substate");
 
 		interp.variables.set("Int", Int);
 		interp.variables.set("String", String);
@@ -966,17 +944,7 @@ class ModScriptSubstate extends MusicBeatSubstate {
 		interp.variables.set("curStep", curStep);
 
         interp.variables.set("importScript", function(path:String):Dynamic {
-            var scriptPath = ModPaths.script(path);
-            if (scriptPath == null) {
-                Logger.log("Error: could not resolve path '" + path + "'");
-            }
-            if (!ModPaths.exists(scriptPath)) {
-                Logger.log("Error: script not found at '" + scriptPath + "'");
-            }
-
-            var src = ModPaths.readContent(scriptPath);
-            var expr = parser.parseString(src);
-            return interp.execute(expr);
+            return scriptLog.importScript(path);
         });
 
         interp.variables.set("switchState", function(state:String):Bool {
@@ -1056,30 +1024,18 @@ class ModScriptSubstate extends MusicBeatSubstate {
     }
 
     public function loadScript():Void {
-        var scriptContent:String = ModPaths.readContent(scriptPath);
-        var classDef = parser.parseString(scriptContent);
-        interp.execute(classDef);
+        // Preserve the previous state-construction failure semantics: a bad
+        // state must not be reported as successfully opened by MenuRouter.
+        if (!scriptLog.loadFile(scriptPath)) throw "Could not load script: " + scriptPath;
     }
 
-	public function callFunction(funcName:String, ?args:Array<Dynamic>):Dynamic {
-		if (args == null)
-			args = [];
-		try {
-			var func:Dynamic = interp.variables.get(funcName);
-			if (func != null && Reflect.isFunction(func))
-				return Reflect.callMethod(null, func, args);
-		} catch (error:hscript.Expr.Error) {
-            _errorHandler(error);
-		}
-		return true;
-	}
+    public function callFunction(funcName:String, ?args:Array<Dynamic>):Dynamic {
+        return scriptLog.call(funcName,args,true);
+    }
 
-	private function _errorHandler(error:hscript.Expr.Error) {
-		var fileName = error.origin;
-		var fn = '$fileName:${error.line}: ';
-		var err = error.toString();
-		if (err.startsWith(fn)) err = err.substr(fn.length);
-        Logger.log("Error: " + err);
-	}
+    private function _errorHandler(error:hscript.Expr.Error) {
+        scriptLog.reportError(error);
+    }
 }
+
 #end

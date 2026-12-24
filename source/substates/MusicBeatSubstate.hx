@@ -23,7 +23,7 @@ class MusicBeatSubstate extends FlxSubState
 	private var controls(get, never):Controls;
 
 	#if sys
-	public var scriptSubstate:ModScripts = new ModScripts();
+	public var scriptSubstate:ModScripts = new ModScripts("substate-hook");
 	#end
 
 	inline function get_controls():Controls

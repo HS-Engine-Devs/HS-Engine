@@ -1555,7 +1555,7 @@ class PlayState extends MusicBeatState
     function addScript(path:String) {
 		if (!ModPaths.exists(path)) return;
 
-        var newScript:ModScripts = new ModScripts();
+        var newScript:ModScripts = new ModScripts("gameplay");
         var variables = newScript.interp.variables;
 
 		variables.set("add", function(value:FlxObject) {
@@ -1641,8 +1641,9 @@ class PlayState extends MusicBeatState
 			variables.set('altAnim', SONG.notes[Math.floor(curStep / 16)].altAnim);
 		}
 
-        newScript.loadScript(path);
-        scripts.push(newScript);
+        // A broken top-level script is logged by its interpreter; don't
+        // continue calling partially installed gameplay hooks.
+        if (newScript.loadScript(path)) scripts.push(newScript);
 	}
 
     function setScriptFunction() {

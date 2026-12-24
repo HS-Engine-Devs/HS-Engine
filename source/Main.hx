@@ -8,6 +8,7 @@ import openfl.Lib;
 import openfl.display.FPS;
 import openfl.display.Sprite;
 import openfl.events.Event;
+import openfl.events.UncaughtErrorEvent;
 
 class Main extends Sprite
 {
@@ -49,8 +50,39 @@ class Main extends Sprite
 			removeEventListener(Event.ADDED_TO_STAGE, init);
 		}
 
-		setupGame();
+        Logger.init();
+        addEventListener(Event.ENTER_FRAME,updateLogger);
+        if (lime.app.Application.current != null) {
+            lime.app.Application.current.onExit.add(function(code) {
+                Logger.info("Engine exit: " + code);
+                Logger.close();
+            });
+        }
+        try {
+            var info = Lib.current.loaderInfo;
+            if (info != null && info.uncaughtErrorEvents != null)
+                info.uncaughtErrorEvents.addEventListener(UncaughtErrorEvent.UNCAUGHT_ERROR,logUncaughtError);
+        } catch (_:Dynamic) {}
+
+        try { setupGame(); }
+        catch (error:Dynamic) {
+            Logger.fatal("Startup failed: " + Logger.stringify(error) + "\n"
+                + haxe.CallStack.toString(haxe.CallStack.exceptionStack()));
+            Logger.flush();
+            throw error;
+        }
 	}
+
+    function updateLogger(_event:Event):Void {
+        Logger.update();
+    }
+
+    function logUncaughtError(event:UncaughtErrorEvent):Void {
+        Logger.fatal("Uncaught error: " + Logger.stringify(event.error) + "\n"
+            + haxe.CallStack.toString(haxe.CallStack.exceptionStack()));
+        Logger.flush();
+        // Keep OpenFL's normal exception handling; do not hide engine errors.
+    }
 
 	private function setupGame():Void
 	{
@@ -81,6 +113,7 @@ class Main extends Sprite
 		#end
 
 		system.StateTransition.install(this);
+		system.DeveloperConsole.install(this);
 
         #if windows
 		Window.darkMode();

@@ -21,7 +21,7 @@ class MusicBeatState extends FlxUIState
 	private var controls(get, never):Controls;
 
 	#if sys
-	public var scriptState:ModScripts = new ModScripts();
+	public var scriptState:ModScripts = new ModScripts("state-hook");
 	#end
 
 	inline function get_controls():Controls
@@ -30,7 +30,7 @@ class MusicBeatState extends FlxUIState
 	#if sys
 	/** Refresh declarations without re-running UI creation hooks. */
 	public function loadStateScripts(reset:Bool = false):Void {
-		if (reset) scriptState = new ModScripts();
+		if (reset) scriptState = new ModScripts("state-hook");
 
 
 		scriptState.interp.variables.set("add", function(value:flixel.FlxObject) {
