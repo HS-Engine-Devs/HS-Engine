@@ -198,6 +198,7 @@
         0
     ],
     "spritePath": "darnellBlazin",
+    "atlasType": "adobe",
     "healthIcon": "darnell",
     "singDuration": 999.0,
     "flipX": false,

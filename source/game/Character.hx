@@ -7,6 +7,10 @@ import flixel.util.FlxSort;
 import openfl.utils.Assets;
 import flixel.animation.FlxBaseAnimation;
 import flixel.graphics.frames.FlxAtlasFrames;
+import flixel.graphics.FlxGraphic;
+import flixel.math.FlxPoint;
+import flixel.math.FlxRect;
+import openfl.display.BitmapData;
 
 using StringTools;
 
@@ -32,6 +36,10 @@ class Character extends FlxSprite
 	public var characterOffset:Array<Float> = [0,0];
 
 	public var imageFile:String = '';
+    public var adobeAtlas(default, null):CharacterAdobeAtlas;
+    public var atlasType(default, null):String;
+    public var atlasSize:Array<Float>;
+    public var atlasLoadError(default, null):String;
 	public var jsonScale:Float = 1;
 	public var goofyAntialiasing:Bool = false;
 	public var originalFlipX:Bool = false;
@@ -71,17 +79,10 @@ class Character extends FlxSprite
 			if (!curCharacter.startsWith('bf'))
 			{
 				// var animArray
-				var oldRight = animation.getByName('singRIGHT').frames;
-				animation.getByName('singRIGHT').frames = animation.getByName('singLEFT').frames;
-				animation.getByName('singLEFT').frames = oldRight;
+                swapAnimationFrames('singRIGHT', 'singLEFT');
 
 				// IF THEY HAVE MISS ANIMATIONS??
-				if (animation.getByName('singRIGHTmiss') != null)
-				{
-					var oldMiss = animation.getByName('singRIGHTmiss').frames;
-					animation.getByName('singRIGHTmiss').frames = animation.getByName('singLEFTmiss').frames;
-					animation.getByName('singLEFTmiss').frames = oldMiss;
-				}
+                swapAnimationFrames('singRIGHTmiss', 'singLEFTmiss');
 			}
 		}
 
@@ -94,6 +95,15 @@ class Character extends FlxSprite
 				playAnim("shoot1");
 		}
 	}
+
+    function swapAnimationFrames(a:String, b:String):Void {
+        var first = animation.getByName(a);
+        var second = animation.getByName(b);
+        if (first == null || second == null) return;
+        var old = first.frames;
+        first.frames = second.frames;
+        second.frames = old;
+    }
 
     public function loadCharacterJson(character:String) {
 		#if sys
@@ -117,13 +127,30 @@ class Character extends FlxSprite
 		#end
 
 		var json:CharJson;
+        rawJson = AdobeAtlasLayout.stripBom(rawJson).trim();
 		if (rawJson.startsWith("{"))
 			json = cast Json.parse(rawJson);
 		else
 			json = cast parseTxt(rawJson);
 
-		frames = resolveAtlas(json.spritePath);
-
+        atlasLoadError = null;
+        try {
+            setCharacterGraphic(prepareGraphic(json.spritePath, json.atlasType, json.atlasSize));
+        } catch (e:Dynamic) {
+            var mode = json.atlasType == null ? "" : json.atlasType.toLowerCase();
+            var adobe = mode == "adobe" || mode == "animate" || mode == "atlas"
+                || (mode == "" && CharacterAtlasSource.locate(json.spritePath) != null);
+            if (!adobe || debugMode) throw e;
+            atlasLoadError = Std.string(e);
+            CharacterAdobeAtlas.report("Error loading character " + character + ": " + atlasLoadError);
+            // Keep PlayState alive with a visible diagnostic placeholder.
+            // Animation names still exist for scripts and the note pipeline.
+            var graphic = FlxGraphic.fromBitmapData(new BitmapData(96,128,true,0xFF71344C),true);
+            var missingFrames = new FlxAtlasFrames(graphic);
+            missingFrames.addAtlasFrame(FlxRect.get(0,0,96,128),FlxPoint.get(96,128),FlxPoint.get(),"missing");
+            setCharacterGraphic({frames:missingFrames,adobe:null,format:"adobe"});
+        }
+        atlasSize = json.atlasSize;
 		imageFile = json.spritePath;
 
 		cameraOffset = json.cameraOffset;
@@ -137,25 +164,98 @@ class Character extends FlxSprite
 		originalFlipX = json.flipX;
 		flipX = json.flipX;
 
-		animationsArray = json.animations;
-		if(animationsArray != null && animationsArray.length > 0) {
-			for (anim in animationsArray) {
-				var animIndices:Array<Int> = anim.indices;
-				if (animIndices != null && animIndices.length > 0)
-					animation.addByIndices(anim.anim, anim.name, animIndices, "", anim.fps, anim.loop);
-				else
-					animation.addByPrefix(anim.anim, anim.name, anim.fps, anim.loop);
-				if (anim.offsets != null && anim.offsets.length > 1)
-					addOffset(anim.anim, anim.offsets[0], anim.offsets[1]);
-			}
-		}
+        animationsArray = json.animations == null ? [] : json.animations;
+        if (atlasLoadError != null) {
+            animation.add("idle",[0],24,true);
+            for (a in animationsArray) if (a != null && a.anim != null && a.anim != "idle")
+                animation.add(a.anim,[0],24,true);
+        } else for (anim in animationsArray) installCharacterAnimation(anim);
+        if (adobeAtlas != null && animation.getByName("idle") == null
+            && (animation.getByName("danceLeft") == null || animation.getByName("danceRight") == null)) {
+            // Missing/misspelled label must not leave the gameplay controller null.
+            var fallback:Array<Int> = adobeAtlas.animationFrames("timeline", []);
+            if (fallback.length > 0) animation.add("idle", fallback, 24, true);
+        }
 
-		if (json.scale != 1) {
-			jsonScale = json.scale;
-			setGraphicSize(Std.int(width * jsonScale));
-			updateHitbox();
-		}
-	}
+        jsonScale = Math.isFinite(json.scale) && json.scale > 0 ? json.scale : 1;
+        if (adobeAtlas != null) {
+            scale.set(jsonScale, jsonScale);
+            updateHitbox();
+        } else if (jsonScale != 1) {
+            setGraphicSize(Std.int(width * jsonScale));
+            updateHitbox();
+        }
+    }
+
+    /** All editor and gameplay callers use this same resolver. */
+    public static function prepareGraphic(key:String, ?type:String, ?size:Array<Float>):CharacterGraphic {
+        var mode = type == null ? "" : type.toLowerCase();
+        if (mode != "sparrow" && mode != "packer" && mode != "spritesheet") {
+            var root = CharacterAtlasSource.locate(key);
+            if (root != null) {
+                var atlas = new CharacterAdobeAtlas(root, size);
+                return {frames:atlas.driverFrames, adobe:atlas, format:"adobe"};
+            }
+            if (mode == "adobe" || mode == "animate" || mode == "atlas")
+                throw "Missing Animation.json in images/" + key;
+        }
+        var result = resolveAtlas(key);
+        if (result == null || result.frames.length == 0) throw "Missing sprite atlas: " + key;
+        return {frames:result, adobe:null, format:mode == "sparrow" || mode == "packer" || mode == "spritesheet" ? mode : null};
+    }
+
+    public function setCharacterGraphic(graphic:CharacterGraphic):Void {
+        var old = adobeAtlas;
+        adobeAtlas = graphic.adobe;
+        atlasType = adobeAtlas == null ? graphic.format : "adobe";
+        frames = graphic.frames;
+        if (old != null && old != adobeAtlas) old.destroy();
+    }
+
+    public function installCharacterAnimation(a:AnimStuff):Void {
+        if (a == null || a.anim == null || a.name == null) return;
+        if (a.offsets != null && a.offsets.length > 1)
+            addOffset(a.anim, a.offsets[0], a.offsets[1]);
+        if (adobeAtlas != null) {
+            var slots = adobeAtlas.animationFrames(a.name, a.indices);
+            if (slots.length == 0) {
+                Logger.log("Character " + curCharacter + ": unknown atlas label/symbol or invalid indices: " + a.name);
+                return;
+            }
+            animation.add(a.anim, slots, a.fps, a.loop);
+        } else if (a.indices != null && a.indices.length > 0) {
+            animation.addByIndices(a.anim, a.name, a.indices, "", a.fps, a.loop);
+        } else {
+            animation.addByPrefix(a.anim, a.name, a.fps, a.loop);
+        }
+    }
+
+    public function countAnimationFrames(name:String):Int {
+        if (name == null || name == "" || frames == null) return 0;
+        if (adobeAtlas != null) return adobeAtlas.frameCount(name);
+        var count = 0;
+        for (frame in frames.frames)
+            if (frame.name != null && frame.name.startsWith(name)) count++;
+        return count;
+    }
+
+    override public function draw():Void {
+        if (adobeAtlas == null) {
+            super.draw();
+            return;
+        }
+        var a = animation.curAnim;
+        var slot = a != null && a.frames.length > 0 ? a.frames[a.curFrame] : 0;
+        adobeAtlas.renderPose(this, slot);
+    }
+
+    override public function destroy():Void {
+        if (adobeAtlas != null) {
+            adobeAtlas.destroy();
+            adobeAtlas = null;
+        }
+        super.destroy();
+    }
 
 	/** Resolve the same atlas in gameplay and in the character editor. */
 	public static function resolveAtlas(key:String):FlxAtlasFrames {
@@ -197,7 +297,9 @@ class Character extends FlxSprite
 			var value = parts[1].trim();
 
 			switch (key) {
-				case "spritePath": json.spritePath = value;
+                case "spritePath": json.spritePath = value;
+                case "atlasType": json.atlasType = value;
+                case "atlasSize": json.atlasSize = value.split(":").map(Std.parseFloat);
 				case "healthIcon": json.healthIcon = value;
 				case "scale": json.scale = Std.parseFloat(value);
 				case "flipX": json.flipX = CoolUtil.parseBool(value);
@@ -326,7 +428,7 @@ class Character extends FlxSprite
 			}
 			else if (animation.getByName('idle') != null)
 			{
-				if (curCharacter == 'tankman' && PlayState.SONG.song.toLowerCase() == 'stress' && PlayState.tankmangood == 1)
+				if (curCharacter == 'tankman' && PlayState.SONG != null && PlayState.SONG.song.toLowerCase() == 'stress' && PlayState.tankmangood == 1)
 					playAnim('singDOWN-alt');
 				else
 					playAnim('idle');
@@ -380,6 +482,7 @@ class Character extends FlxSprite
 
 	public function playAnim(AnimName:String, Force:Bool = false, Reversed:Bool = false, Frame:Int = 0):Void
 	{
+        if (adobeAtlas != null && animation.getByName(AnimName) == null) return;
 		animation.play(AnimName, Force, Reversed, Frame);
 
 		var daOffset = animOffsets.get(AnimName);
@@ -414,7 +517,15 @@ class Character extends FlxSprite
 	}
 }
 
+typedef CharacterGraphic = {
+    var frames:FlxAtlasFrames;
+    var adobe:CharacterAdobeAtlas;
+    var ?format:String;
+}
+
 typedef CharJson = {
+    var ?atlasType:String;
+    var ?atlasSize:Array<Float>;
 	var animations:Array<AnimStuff>;
 	var spritePath:String;
 	var healthIcon:String;

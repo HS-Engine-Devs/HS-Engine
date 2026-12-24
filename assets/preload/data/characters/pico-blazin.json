@@ -231,6 +231,7 @@
         0
     ],
     "spritePath": "picoBlazin",
+    "atlasType": "adobe",
     "healthIcon": "pico",
     "singDuration": 999.0,
     "flipX": true,

@@ -15,6 +15,8 @@ import flixel.graphics.frames.FlxAtlasFrames;
 import flixel.util.FlxColor;
 import game.Character.CharJson;
 import game.Character.AnimStuff;
+import game.Character.CharacterGraphic;
+import game.CharacterAtlasGhost;
 import states.editors.charting.ChartEditorTheme as Theme;
 import openfl.display.BitmapData;
 import openfl.geom.Rectangle;
@@ -41,7 +43,7 @@ class CharacterEditorState extends MusicBeatState {
     var curAnim:Int = -1;
     var healthIcon:FlxSprite;
     var loadedIcon:String = null;
-    var ghostAnim:FlxSprite;
+    var ghostAnim:CharacterAtlasGhost;
     var camGame:FlxCamera;
     var camHUD:FlxCamera;
     var camFollow:FlxObject;
@@ -176,7 +178,7 @@ class CharacterEditorState extends MusicBeatState {
         camFollow = new FlxObject(0, 0, 1, 1);
         add(camFollow);
         camGame.follow(camFollow);
-        ghostAnim = new FlxSprite();
+        ghostAnim = new CharacterAtlasGhost();
         ghostAnim.cameras = [camGame];
         ghostAnim.visible = false;
         ghostAnim.alpha = 0.38;
@@ -527,7 +529,7 @@ class CharacterEditorState extends MusicBeatState {
         fitCharacter();
         setBrowser(false);
         updateTitle();
-        message("Loaded " + id);
+        message("Loaded " + id + (char.adobeAtlas != null ? " / Adobe Animate" : ""));
         return true;
     }
 
@@ -616,6 +618,7 @@ class CharacterEditorState extends MusicBeatState {
     function toggleGhost():Void {
         if (ghostAnim.visible) { clearGhost(); return; }
         if (char == null || char.animation.curAnim == null) return;
+        ghostAnim.atlasRenderer = char.adobeAtlas;
         ghostAnim.frames = char.frames;
         ghostAnim.animation.copyFrom(char.animation);
         ghostAnim.animation.play(char.animation.curAnim.name, true, false, char.animation.curAnim.curFrame);
@@ -632,7 +635,10 @@ class CharacterEditorState extends MusicBeatState {
     }
 
     function clearGhost():Void {
-        if (ghostAnim != null) ghostAnim.visible = false;
+        if (ghostAnim != null) {
+            ghostAnim.visible = false;
+            ghostAnim.atlasRenderer = null;
+        }
         if (ghostButton != null) ghostButton.label.text = "Ghost";
     }
 
@@ -697,7 +703,7 @@ class CharacterEditorState extends MusicBeatState {
     }
 
     function currentData():CharJson {
-        return {
+        var data:CharJson = {
             animations: char.animationsArray,
             spritePath: char.imageFile,
             healthIcon: char.healthIcon,
@@ -708,6 +714,9 @@ class CharacterEditorState extends MusicBeatState {
             flipX: char.originalFlipX,
             antialiasing: char.antialiasing
         };
+        if (char.atlasType != null) data.atlasType = char.atlasType;
+        if (char.adobeAtlas != null && char.atlasSize != null) data.atlasSize = char.atlasSize.copy();
+        return data;
     }
 
     function snapshot():String { return char == null ? "" : haxe.Json.stringify(currentData()); }
@@ -746,10 +755,12 @@ class CharacterEditorState extends MusicBeatState {
     function restoreSnapshot(value:String):Bool {
         try {
             var data:CharJson = cast haxe.Json.parse(value);
-            var atlas = data.spritePath == char.imageFile ? cast(char.frames, FlxAtlasFrames) : Character.resolveAtlas(data.spritePath);
-            if (atlas == null || atlas.frames.length == 0) throw "Missing atlas";
+            var same = data.spritePath == char.imageFile && data.atlasType == char.atlasType
+                && haxe.Json.stringify(data.atlasSize) == haxe.Json.stringify(char.atlasSize);
+            var graphic:CharacterGraphic = same ? {frames:cast char.frames, adobe:char.adobeAtlas, format:char.atlasType}
+                : Character.prepareGraphic(data.spritePath, data.atlasType, data.atlasSize);
             var selected = curAnim >= 0 && curAnim < char.animationsArray.length ? char.animationsArray[curAnim].anim : null;
-            applyData(data, atlas);
+            applyData(data, graphic);
             curAnim = indexOfAnim(selected);
             if (curAnim < 0 && char.animationsArray.length > 0) curAnim = 0;
             playSelected(true);
@@ -772,10 +783,10 @@ class CharacterEditorState extends MusicBeatState {
         return -1;
     }
 
-    function applyData(data:CharJson, atlas:FlxAtlasFrames):Void {
+    function applyData(data:CharJson, graphic:CharacterGraphic):Void {
         clearGhost();
         for (a in char.animationsArray) if (char.animation.getByName(a.anim) != null) char.animation.remove(a.anim);
-        char.frames = atlas;
+        char.setCharacterGraphic(graphic);
         char.animOffsets = new Map();
         char.animationsArray = data.animations;
         for (a in data.animations) {
@@ -787,6 +798,7 @@ class CharacterEditorState extends MusicBeatState {
 
     function applyCharacterProperties(data:CharJson):Void {
         char.imageFile = data.spritePath;
+        char.atlasSize = data.atlasSize;
         char.healthIcon = data.healthIcon;
         char.jsonScale = data.scale;
         char.singDuration = data.singDuration;
@@ -812,15 +824,11 @@ class CharacterEditorState extends MusicBeatState {
         var matches = countFrames(a.name);
         if (matches == 0) return;
         for (index in a.indices) if (index < 0 || index >= matches) return;
-        if (a.indices.length > 0) char.animation.addByIndices(a.anim, a.name, a.indices, "", a.fps, a.loop);
-        else char.animation.addByPrefix(a.anim, a.name, a.fps, a.loop);
+        char.installCharacterAnimation(a);
     }
 
     function countFrames(prefix:String):Int {
-        var count = 0;
-        if (prefix == null || prefix == "") return count;
-        for (frame in char.frames.frames) if (frame.name != null && frame.name.startsWith(prefix)) count++;
-        return count;
+        return char.countAnimationFrames(prefix);
     }
 
     function validNumber(field:FlxInputText, min:Float, max:Float, integer:Bool = false):Float {
@@ -887,11 +895,13 @@ class CharacterEditorState extends MusicBeatState {
             data.flipX = draftFlip;
             data.antialiasing = draftAA;
             var atlasChanged = data.spritePath != char.imageFile;
-            var atlas:FlxAtlasFrames = atlasChanged ? Character.resolveAtlas(data.spritePath) : cast char.frames;
-            if (atlas == null || atlas.frames.length == 0) throw "No frames in sprite atlas";
+            // Changing the path can switch between classic and Adobe atlases.
+            if (atlasChanged) { data.atlasType = null; data.atlasSize = null; }
+            var graphic:CharacterGraphic = atlasChanged ? Character.prepareGraphic(data.spritePath)
+                : {frames:cast char.frames, adobe:char.adobeAtlas, format:char.atlasType};
             if (haxe.Json.stringify(data) != snapshot()) recordUndo();
             if (atlasChanged) {
-                applyData(data, atlas);
+                applyData(data, graphic);
                 playSelected(true);
             } else {
                 clearGhost();
@@ -968,12 +978,12 @@ class CharacterEditorState extends MusicBeatState {
                 offsets: [Std.int(validNumber(offsetXInput,-50000,50000,true)), Std.int(validNumber(offsetYInput,-50000,50000,true))],
                 indices: readIndices()
             };
-            if (a.anim == "" || a.name == "") throw "Enter animation name and atlas prefix";
+            if (a.anim == "" || a.name == "") throw "Enter animation name and atlas prefix / label / symbol";
             var oldIndex = indexOfAnim(originalAnimName);
             var duplicate = indexOfAnim(a.anim);
             if (duplicate >= 0 && duplicate != oldIndex) throw "Animation already exists";
             var matches = countFrames(a.name);
-            if (matches == 0) throw "No frames match the atlas prefix";
+            if (matches == 0) throw "No frames match the atlas prefix / label / symbol";
             for (i in a.indices) if (i >= matches) throw "Frame index " + i + " is outside prefix (" + matches + " frames)";
             recordUndo();
             if (oldIndex >= 0) {
@@ -1152,7 +1162,14 @@ class CharacterEditorState extends MusicBeatState {
         Logger.log(value);
     }
 
+    var lastAtlasDrawError:String = null;
+
     function updatePreviewUI():Void {
+        var error = char != null && char.adobeAtlas != null ? char.adobeAtlas.renderError : null;
+        if (error != lastAtlasDrawError) {
+            lastAtlasDrawError = error;
+            if (error != null) message(error,true);
+        }
         var name = "NO ANIMATION";
         var progress = 0.0;
         if (char != null && char.animation.curAnim != null) {
@@ -1327,6 +1344,8 @@ class CharacterEditorState extends MusicBeatState {
             "cameraOffset=" + data.cameraOffset.join(":"),
             "characterOffset=" + data.characterOffset.join(":")
         ];
+        if (data.atlasType != null && data.atlasType != "") lines.push("atlasType=" + data.atlasType);
+        if (data.atlasSize != null && data.atlasSize.length >= 2) lines.push("atlasSize=" + data.atlasSize.join(":"));
         for (a in data.animations) {
             normalizeAnim(a);
             lines.push("animation=" + [a.anim, a.name, Std.string(a.fps), Std.string(a.loop),
@@ -1336,6 +1355,7 @@ class CharacterEditorState extends MusicBeatState {
     }
 
     override public function destroy():Void {
+        clearGhost();
         clearFocus();
         cleanFile();
         pendingAction = null;
