@@ -49,6 +49,8 @@ class StoryMenuState extends MusicBeatState
 
 	override function create()
 	{
+		// Story Menu owns its full-screen, opaque black camera.
+		// Editor previews use dark-blue backgrounds and separate cameras.
 		var storyCamera = new FlxCamera(0, 0, FlxG.width, FlxG.height, 1);
 		FlxG.cameras.reset(storyCamera);
 		storyCamera.bgColor = FlxColor.BLACK;

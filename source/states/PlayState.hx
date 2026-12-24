@@ -10,6 +10,7 @@ import game.StrumVisuals;
 import game.SustainMath;
 import game.SingAnimationTiming;
 import game.CameraMotion;
+import game.GhostTapInput;
 import system.Section.SwagSection;
 import system.Song.SwagSong;
 import shaders.WiggleEffect.WiggleEffectType;
@@ -164,6 +165,7 @@ class PlayState extends MusicBeatState
 	public var boyfriend:Boyfriend;
     // Song-time endpoint of successfully hit holds; autoplay has no held keys.
     var playerHoldEndMs:Float = -1;
+    var missPressThisFrame:Bool = false;
 
 	public var boyfriendGroup:FlxTypedGroup<Boyfriend>;
 	public var dadGroup:FlxTypedGroup<Character>;
@@ -2959,6 +2961,7 @@ class PlayState extends MusicBeatState
 
 	override public function update(elapsed:Float)
 	{
+        missPressThisFrame = false;
 		// SONG already refers to the next story chart during its outgoing fade.
 		if (leavingForSong) {
 			if (system.StateTransition.isBusy()) return;
@@ -3486,7 +3489,7 @@ class PlayState extends MusicBeatState
 
 				if (doKill)
 				{
-					if (daNote.mustPress && daNote.tooLate || !daNote.wasGoodHit && !daNote.ignoreNote && !endingSong && !Config.botplay)
+					if (daNote.mustPress && !daNote.wasGoodHit && !daNote.ignoreNote && !endingSong && !Config.botplay)
 					{
 						noteMiss(daNote);
 					}
@@ -4204,11 +4207,18 @@ class PlayState extends MusicBeatState
 	public function keyShit():Void {
 		var holdingArray:Array<Bool> = [controls.LEFT, controls.DOWN, controls.UP, controls.RIGHT];
 		var controlArray:Array<Bool> = [controls.LEFT_P, controls.DOWN_P, controls.UP_P, controls.RIGHT_P];
+        var matchedLanes:Array<Int> = [];
 
 		if (holdingArray.contains(true) && generatedMusic) {
 			notes.forEachAlive(function(daNote:Note) {
-				if (daNote.isSustainNote && daNote.canBeHit && daNote.mustPress && holdingArray[daNote.noteData])
-					goodNoteHit(daNote);
+                var lane = daNote.noteData;
+                if (daNote.isSustainNote && daNote.canBeHit && daNote.mustPress
+                    && !daNote.tooLate && !daNote.wasGoodHit && lane >= 0 && lane < 4 && holdingArray[lane]) {
+                    // A fresh press can legitimately hit a sustain before the
+                    // tap-candidate scan. Don't charge it as an extra press.
+                    if (controlArray[lane] && !matchedLanes.contains(lane)) matchedLanes.push(lane);
+                    goodNoteHit(daNote);
+                }
 			});
 		}
 
@@ -4220,7 +4230,8 @@ class PlayState extends MusicBeatState
 			var removeList:Array<Note> = [];
 
 			notes.forEachAlive(function(daNote:Note) {
-				if (daNote.canBeHit && daNote.mustPress && !daNote.tooLate && !daNote.wasGoodHit) {
+				if (daNote.canBeHit && daNote.mustPress && !daNote.tooLate && !daNote.wasGoodHit
+                    && daNote.noteData >= 0 && daNote.noteData < 4) {
 					if (ignoreList.contains(daNote.noteData)) {
 						for (possibleNote in possibleNotes) {
 							if (possibleNote.noteData == daNote.noteData && Math.abs(daNote.strumTime - possibleNote.strumTime) < 10) {
@@ -4248,24 +4259,21 @@ class PlayState extends MusicBeatState
 			});
 
 			if (perfectMode) {
-				goodNoteHit(possibleNotes[0]);
-			} else if (possibleNotes.length > 0) {
-				for (i in 0...controlArray.length) {
-					if (controlArray[i] && !ignoreList.contains(i)) {
-			            notes.forEachAlive(function(daNote:Note) {
-				            badNoteHit(daNote, controlArray);
-			            });
-					}
-				}
-				for (possibleNote in possibleNotes) {
-					if (controlArray[possibleNote.noteData]) {
-						goodNoteHit(possibleNote);
-					}
-				}
-			} else
-			    notes.forEachAlive(function(daNote:Note) {
-				    badNoteHit(daNote, controlArray);
-			    });
+                if (possibleNotes.length > 0) goodNoteHit(possibleNotes[0]);
+            } else {
+                // A miss press belongs to the KEY, not an arbitrary chart note.
+                // Evaluate each pressed lane exactly once, even with no notes.
+                for (lane in ignoreList)
+                    if (!matchedLanes.contains(lane)) matchedLanes.push(lane);
+                for (lane in GhostTapInput.unmatched(controlArray, matchedLanes, Config.ghostTapping))
+                    noteMissPress(lane);
+
+                // Keep correct presses independent of any extra keys in a chord.
+                // Apply the original hit logic after miss presses.
+                for (possibleNote in possibleNotes) {
+                    if (controlArray[possibleNote.noteData]) goodNoteHit(possibleNote);
+                }
+            }
 		}
 
         updatePlayerIdle(holdingArray.contains(true));
@@ -4295,19 +4303,8 @@ class PlayState extends MusicBeatState
 	{
 		if (!boyfriend.stunned && !Config.botplay && !note.ignoreNote)
 		{
-			if (!resetMissHealth)
-			    health -= 0.04;
-
-			if (combo > 5 && gf.animOffsets.exists('sad'))
-			{
-				gf.playAnim('sad');
-			}
-			combo = 0;
-			songScore -= 10;
-			songMisses++;
-			totalPlayed++;
-
-			vocals.volume = 0;
+            note.missed = true;
+            applyMissPenalty();
 
             if (note.noteType == "weekend-1-firegun") {
                 resetMissHealth = true;
@@ -4335,9 +4332,7 @@ class PlayState extends MusicBeatState
 			callOnScripts("noteMiss", [note]);
 			#end
 
-			FlxG.sound.play(Paths.soundRandom('missnote', 1, 3), FlxG.random.float(0.1, 0.2));
-			// FlxG.sound.play(Paths.sound('missnote1'), 1, false);
-			// FlxG.log.add('played imss note');
+            playMissSound();
 
 			boyfriend.stunned = true;
 
@@ -4347,36 +4342,56 @@ class PlayState extends MusicBeatState
 				boyfriend.stunned = false;
 			});
 
-			switch (note.noteData)
-			{
-				case 0:
-					boyfriend.playAnim('singLEFTmiss', true);
-				case 1:
-					boyfriend.playAnim('singDOWNmiss', true);
-				case 2:
-					boyfriend.playAnim('singUPmiss', true);
-				case 3:
-					boyfriend.playAnim('singRIGHTmiss', true);
-			}
+            // If an older chart note expires in the same frame as a wrong
+            // key press, don't replace the more immediate input animation.
+            if (!missPressThisFrame) playMissAnimation(note.noteData);
 		}
 	}
 
-	function badNoteHit(note:Note, controlArray:Array<Bool>) {
-		if (!note.missed && !Config.ghostTapping) {
-		    note.missed = true;
+    function applyMissPenalty():Void {
+        if (!resetMissHealth) health -= 0.04;
+        if (combo > 5 && gf != null && gf.animOffsets.exists("sad")) gf.playAnim("sad");
+        combo = 0;
+        songScore -= 10;
+        songMisses++;
+        totalPlayed++;
+        if (vocals != null) vocals.volume = 0;
+    }
 
-			if (note.sustainChildren.length > 0) {
-				for (i in note.sustainChildren) {
-					note.missed = true;
-				}
-			}
+    function playMissSound():Void {
+        FlxG.sound.play(Paths.soundRandom("missnote", 1, 3), FlxG.random.float(0.1, 0.2));
+    }
 
-		    for (i in 0...controlArray.length) {
-			    if (controlArray[i])
-				    noteMiss(note);
-		    }
-		}
-	}
+    function playMissAnimation(lane:Int):Void {
+        var name = GhostTapInput.missAnimation(lane);
+        if (name == null) return;
+        boyfriend.holdTimer = 0;
+        if (boyfriend.animation.getByName(name) != null) {
+            boyfriend.playAnim(name, true);
+        } else {
+            // Some custom characters have no miss animation. Use their
+            // matching sing direction, never a different lane's animation.
+            var sing = name.substr(0, name.length - 4);
+            if (boyfriend.animation.getByName(sing) != null) boyfriend.playAnim(sing, true);
+        }
+    }
+
+    /** Extra key presses never have a Note or trigger chart-note effects. */
+    public function noteMissPress(lane:Int):Void {
+        if (lane < 0 || lane >= 4 || Config.ghostTapping || Config.botplay
+            || startingSong || endingSong || paused || inCutscene
+            || boyfriend == null) return;
+
+        missPressThisFrame = true;
+        applyMissPenalty();
+        #if sys
+        callOnScripts("noteMissPress", [lane]);
+        #end
+        playMissSound();
+        // No stun timer for a stray press: fast consecutive key presses
+        // still register their own direction and their own miss.
+        playMissAnimation(lane);
+    }
 
 	public var resetGoodNoteHitHealth = false;
 
