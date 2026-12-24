@@ -8,6 +8,7 @@ import system.Discord.DiscordClient;
 import game.NoteSplash;
 import game.StrumVisuals;
 import game.SustainMath;
+import game.SingAnimationTiming;
 import system.Section.SwagSection;
 import system.Song.SwagSong;
 import shaders.WiggleEffect.WiggleEffectType;
@@ -160,6 +161,8 @@ class PlayState extends MusicBeatState
 	public var dad:Character;
 	public var gf:Character;
 	public var boyfriend:Boyfriend;
+    // Song-time endpoint of successfully hit holds; autoplay has no held keys.
+    var playerHoldEndMs:Float = -1;
 
 	public var boyfriendGroup:FlxTypedGroup<Boyfriend>;
 	public var dadGroup:FlxTypedGroup<Character>;
@@ -2227,6 +2230,7 @@ class PlayState extends MusicBeatState
 	public function setSongTime(time:Float)
 	{
 		if(time < 0) time = 0;
+        playerHoldEndMs = -1;
 
 		FlxG.sound.music.pause();
 		vocals.pause();
@@ -3325,8 +3329,6 @@ class PlayState extends MusicBeatState
 				camFollowPos.setPosition(FlxMath.lerp(camFollowPos.x, camFollow.x, lerpVal), FlxMath.lerp(camFollowPos.y, camFollow.y, lerpVal));
 				if(!Config.botplay) {
 					keyShit();
-				} else if(boyfriend.holdTimer > Conductor.stepCrochet * 0.001 * boyfriend.singDuration && boyfriend.animation.curAnim.name.startsWith('sing') && !boyfriend.animation.curAnim.name.endsWith('miss')) {
-					boyfriend.dance();
 				}
 			}
 
@@ -3341,7 +3343,6 @@ class PlayState extends MusicBeatState
 					    } else if(daNote.strumTime <= Conductor.songPosition || (daNote.isSustainNote && daNote.canBeHit && daNote.mustPress && !daNote.tooLate && !daNote.wasGoodHit) && !daNote.ignoreNote) {
 						    goodNoteHit(daNote);
 					    }
-					    boyfriend.holdTimer = 0;
 				    }
 
 		            playerStrums.forEach(function(spr:FlxSprite)
@@ -3533,6 +3534,10 @@ class PlayState extends MusicBeatState
 					daNote.destroy();
 				}
 			});
+            // Process real hits first, then consider idle. Future notes no longer
+            // reset the timer and an autoplay hold stays active through its tail.
+            if (Config.botplay && !inCutscene)
+                updatePlayerIdle(Conductor.songPosition < playerHoldEndMs);
 	    }
 
 		if (Config.botplay) {
@@ -4076,6 +4081,22 @@ class PlayState extends MusicBeatState
 		#end
 	}
 
+    function updatePlayerIdle(holding:Bool):Void {
+        if (boyfriend == null || boyfriend.animation.curAnim == null || boyfriend.stunned
+            || boyfriend.danceLockout || boyfriend.skipDance || boyfriend.debugMode) return;
+        if (SingAnimationTiming.canReturnToIdle(boyfriend.animation.curAnim.name, boyfriend.holdTimer,
+                Conductor.stepCrochet, boyfriend.singDuration, holding)) {
+            boyfriend.dance();
+            boyfriend.holdTimer = 0;
+        }
+    }
+
+    function playPlayerNoteAnim(name:String, sustain:Bool):Void {
+        var current = boyfriend.animation.curAnim;
+        if (SingAnimationTiming.shouldRestart(current == null ? null : current.name, name, sustain))
+            boyfriend.playAnim(name, true);
+    }
+
 	public function keyShit():Void {
 		var holdingArray:Array<Bool> = [controls.LEFT, controls.DOWN, controls.UP, controls.RIGHT];
 		var controlArray:Array<Bool> = [controls.LEFT_P, controls.DOWN_P, controls.UP_P, controls.RIGHT_P];
@@ -4143,12 +4164,7 @@ class PlayState extends MusicBeatState
 			    });
 		}
 
-		if (boyfriend.holdTimer > Conductor.stepCrochet * 0.001 * boyfriend.singDuration
-			&& !holdingArray.contains(true)
-			&& boyfriend.animation.curAnim.name.startsWith('sing')
-			&& !boyfriend.animation.curAnim.name.endsWith('miss')) {
-			boyfriend.dance();
-		}
+        updatePlayerIdle(holdingArray.contains(true));
 
 		playerStrums.forEach(function(spr:FlxSprite) {
 			if (controlArray[spr.ID] && spr.animation.curAnim.name != 'confirm')
@@ -4314,6 +4330,11 @@ class PlayState extends MusicBeatState
 
 			if(note.ignoreNote) return;
 
+            // A real tap or sustain hit renews the sing timer, not every nearby note.
+            boyfriend.holdTimer = 0;
+            playerHoldEndMs = SingAnimationTiming.extendHold(playerHoldEndMs, note.strumTime,
+                note.sustainLength, note.isSustainNote);
+
 			if (!note.isSustainNote)
 			{
 				popUpScore(note.strumTime, note);
@@ -4334,13 +4355,13 @@ class PlayState extends MusicBeatState
 			    switch (note.noteData)
 			    {
 			    	case 0:
-			    		boyfriend.playAnim('singLEFT', true);
+			    		playPlayerNoteAnim('singLEFT', note.isSustainNote);
 			    	case 1:
-			    		boyfriend.playAnim('singDOWN', true);
+			    		playPlayerNoteAnim('singDOWN', note.isSustainNote);
 			    	case 2:
-			    		boyfriend.playAnim('singUP', true);
+			    		playPlayerNoteAnim('singUP', note.isSustainNote);
 			    	case 3:
-			    		boyfriend.playAnim('singRIGHT', true);
+			    		playPlayerNoteAnim('singRIGHT', note.isSustainNote);
 			    }
 		    }
 

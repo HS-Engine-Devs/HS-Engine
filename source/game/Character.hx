@@ -352,19 +352,16 @@ class Character extends FlxSprite
 	{
 		if(!debugMode && animation.curAnim != null)
 		{
-			if (!curCharacter.startsWith('bf'))
-			{
-				if (animation.curAnim.name.startsWith('sing'))
-				{
-					holdTimer += elapsed;
-				}
-	
-				if (holdTimer >= Conductor.stepCrochet * 0.001 * singDuration)
-				{
-					dance();
-					holdTimer = 0;
-				}
-			}
+            // The common base advances the timer exactly once for every character.
+            // Opponents dance autonomously; player idle is controlled by PlayState/input,
+            // regardless of the character's id or whether the name begins with "bf".
+            holdTimer = SingAnimationTiming.advance(holdTimer, elapsed, animation.curAnim.name);
+            if (!isPlayer && !danceLockout && !skipDance
+                && SingAnimationTiming.canReturnToIdle(animation.curAnim.name, holdTimer,
+                    Conductor.stepCrochet, singDuration, false, true)) {
+                dance();
+                holdTimer = 0;
+            }
 
 			switch(curCharacter)
 			{

@@ -20,13 +20,7 @@ class Boyfriend extends Character
 	{
 		if (!debugMode && animation.curAnim != null)
 		{
-			if (animation.curAnim.name.startsWith('sing'))
-			{
-				holdTimer += elapsed;
-			}
-			else
-				holdTimer = 0;
-
+            // Character.update owns holdTimer for every player skin.
 			if (animation.curAnim.name.endsWith('miss') && animation.curAnim.finished && !debugMode && !danceLockout)
 			{
 				playAnim('idle', true, false, 10);
