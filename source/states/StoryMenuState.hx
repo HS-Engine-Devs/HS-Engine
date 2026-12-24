@@ -7,6 +7,7 @@ import openfl.utils.Assets;
 import system.Discord.DiscordClient;
 #end
 import flixel.FlxG;
+import flixel.FlxCamera;
 import flixel.FlxSprite;
 import flixel.graphics.frames.FlxAtlasFrames;
 import flixel.group.FlxGroup.FlxTypedGroup;
@@ -48,6 +49,10 @@ class StoryMenuState extends MusicBeatState
 
 	override function create()
 	{
+		var storyCamera = new FlxCamera(0, 0, FlxG.width, FlxG.height, 1);
+		FlxG.cameras.reset(storyCamera);
+		storyCamera.bgColor = FlxColor.BLACK;
+		FlxCamera.defaultCameras = [storyCamera];
 		readWeekFile();
 
 
@@ -156,7 +161,7 @@ class StoryMenuState extends MusicBeatState
 		add(scoreText);
 		add(txtWeekTitle);
 
-		updateText();
+		// changeWeek sets the difficulty list and refreshes the track list.
 		changeWeek();
 		changeDifficulty();
 

@@ -170,6 +170,15 @@ class StateTransition extends Sprite
         age = 0;
         lastTick = Lib.getTimer();
         cover();
+
+        // HaxeFlixel can copy the outgoing main camera's background when
+        // resetting cameras. Restore the neutral default only after the
+        // old editor is covered, before the next state's camera is created.
+        // Never override colors chosen by the incoming mod/menu state.
+        if (previousStateName != null && StringTools.startsWith(previousStateName, "states.editors.")
+            && FlxG.camera != null) {
+            FlxG.camera.bgColor = 0xFF000000;
+        }
     }
 
     function afterSwitch():Void
