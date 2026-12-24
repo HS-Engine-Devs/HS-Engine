@@ -9,6 +9,7 @@ import game.NoteSplash;
 import game.StrumVisuals;
 import game.SustainMath;
 import game.SingAnimationTiming;
+import game.CameraMotion;
 import system.Section.SwagSection;
 import system.Song.SwagSong;
 import shaders.WiggleEffect.WiggleEffectType;
@@ -225,6 +226,18 @@ class PlayState extends MusicBeatState
 	public var camOther:FlxCamera;
 
 	public var cameraSpeed:Float = 1;
+    public var cameraZoomSpeed:Float = 1;
+    public var cameraFocusMode(default, null):String = "auto";
+
+    var cameraFocusedCharacter:Character;
+    var cameraAnchorX:Float = 0;
+    var cameraAnchorY:Float = 0;
+    var cameraSnapshotReady:Bool = false;
+    var cameraLastX:Float = 0;
+    var cameraLastY:Float = 0;
+    var cameraLastTargetX:Float = 0;
+    var cameraLastTargetY:Float = 0;
+    var cameraManualPosition:Bool = false;
 
 	public var introSoundsSuffix:String = '';
 	// public var noteSkinPath:String = 'NOTE_assets';
@@ -1400,6 +1413,7 @@ class PlayState extends MusicBeatState
 		// FlxG.camera.setScrollBounds(0, FlxG.width, 0, FlxG.height);
 		FlxG.camera.zoom = defaultCamZoom;
 		FlxG.camera.focusOn(camFollow);
+        rememberCameraPosition();
 
 		FlxG.worldBounds.set(0, 0, FlxG.width, FlxG.height);
 
@@ -2379,11 +2393,7 @@ class PlayState extends MusicBeatState
             FlxTween.globalManager.update(dt);
             FlxTween.globalManager.active = false;
         }
-        if (camZooming) {
-            var decay = Math.pow(0.95, dt * 60);
-            camGame.zoom = FlxMath.lerp(defaultCamZoom, camGame.zoom, decay);
-            camHUD.zoom = FlxMath.lerp(1, camHUD.zoom, decay);
-        }
+        updateCameraZoom(dt);
     }
 
     /** Dispatch each beat and step in the same order as MusicBeatState, but only
@@ -2450,6 +2460,10 @@ class PlayState extends MusicBeatState
         #if sys
         callOnScripts("chartSeek", [chartSeekTarget, curStep, curBeat]);
         #end
+        if (!isCameraOnForcedPos && !inCutscene) {
+            updateCameraAnchor();
+            if (!isCameraOnForcedPos) snapCamFollowToPos(camFollow.x, camFollow.y);
+        }
         syncHealthHud(true);
         chartSeekRestoreReady = true;
         Logger.log("Chart seek: history restored, " + seekReplayEventIndex + " events / " + (seekReplayStep - 1) + " steps");
@@ -3181,81 +3195,10 @@ class PlayState extends MusicBeatState
 		if (generatedMusic)
 			notes.sort(FlxSort.byY, Config.downScroll ? FlxSort.ASCENDING : FlxSort.DESCENDING);
 
-		if (generatedMusic && PlayState.SONG.notes[Math.floor(curStep / 16)] != null)
-		{
-			if (camFollow.x != dad.getMidpoint().x + 150 + dad.cameraOffset[0] && !PlayState.SONG.notes[Math.floor(curStep / 16)].mustHitSection && !isCameraOnForcedPos)
-			{
-				camFollow.set(dad.getMidpoint().x + 150 + dad.cameraOffset[0], dad.getMidpoint().y - 100 + dad.cameraOffset[1]);
+        if (generatedMusic && !paused)
+            updateCameraAnchor();
 
-				#if sys
-                callOnScripts("dadTurn", []);
-				#end
-
-				if (abotLookDir) {
-				    abotLookDir = !abotLookDir;
-				    abot.lookLeft();
-				}
-
-				switch (dad.curCharacter)
-				{
-					case 'mom':
-						camFollow.y = dad.getMidpoint().y;
-					case 'senpai':
-						camFollow.y = dad.getMidpoint().y - 430;
-						camFollow.x = dad.getMidpoint().x - 100;
-					case 'senpai-angry':
-						camFollow.y = dad.getMidpoint().y - 430;
-						camFollow.x = dad.getMidpoint().x - 100;
-				}
-
-				if (dad.curCharacter == 'mom')
-					vocals.volume = 1;
-
-				if (SONG.song.toLowerCase() == 'tutorial')
-				{
-					tweenCamIn();
-				}
-			}
-
-			if (PlayState.SONG.notes[Math.floor(curStep / 16)].mustHitSection && camFollow.x != boyfriend.getMidpoint().x - 100 + boyfriend.cameraOffset[0] && !isCameraOnForcedPos)
-			{
-				camFollow.set(boyfriend.getMidpoint().x - 100 + boyfriend.cameraOffset[0], boyfriend.getMidpoint().y - 100 + boyfriend.cameraOffset[1]);
-
-				#if sys
-                callOnScripts("bfTurn", []);
-				#end
-
-				if (!abotLookDir) {
-				    abotLookDir = !abotLookDir;
-				    abot.lookRight();
-				}
-
-				switch (curStage)
-				{
-					case 'limo':
-						camFollow.x = boyfriend.getMidpoint().x - 300;
-					case 'mall':
-						camFollow.y = boyfriend.getMidpoint().y - 200;
-					case 'school':
-						camFollow.x = boyfriend.getMidpoint().x - 300;
-						camFollow.y = boyfriend.getMidpoint().y - 250;
-					case 'schoolEvil':
-						camFollow.x = boyfriend.getMidpoint().x - 300;
-						camFollow.y = boyfriend.getMidpoint().y - 250;
-				}
-
-				if (SONG.song.toLowerCase() == 'tutorial')
-				{
-					FlxTween.tween(FlxG.camera, {zoom: 1}, (Conductor.stepCrochet * 4 / 1000), {ease: FlxEase.elasticInOut});
-				}
-			}
-		}
-
-		if (camZooming)
-		{
-			FlxG.camera.zoom = FlxMath.lerp(defaultCamZoom, FlxG.camera.zoom, 0.95);
-			camHUD.zoom = FlxMath.lerp(1, camHUD.zoom, 0.95);
-		}
+        if (!paused) updateCameraZoom(elapsed);
 
 		FlxG.watch.addQuick("beatShit", curBeat);
 		FlxG.watch.addQuick("stepShit", curStep);
@@ -3349,8 +3292,6 @@ class PlayState extends MusicBeatState
 		if (generatedMusic)
 		{
 			if (!inCutscene) {
-				var lerpVal:Float = CoolUtil.boundTo(elapsed * 2.4 * cameraSpeed, 0, 1);
-				camFollowPos.setPosition(FlxMath.lerp(camFollowPos.x, camFollow.x, lerpVal), FlxMath.lerp(camFollowPos.y, camFollow.y, lerpVal));
 				if(!Config.botplay) {
 					keyShit();
 				}
@@ -3593,6 +3534,8 @@ class PlayState extends MusicBeatState
 			endSong();
 		#end
 
+        if (generatedMusic && !paused) updateCameraMotion(elapsed);
+
 		#if sys
 		callOnScripts("updatePost", [elapsed]);
 		#end
@@ -3620,12 +3563,18 @@ class PlayState extends MusicBeatState
 						case "gf": if (gf != null) gf.playAnim(animName, true);
 					}
 				}
-			case "camera follow pos":
-				var x = Std.parseFloat(event.variable1);
-				var y = Std.parseFloat(event.variable2);
-				if (!Math.isNaN(x) && !Math.isNaN(y)) {
-					camFollowPos.setPosition(x, y);
-				}
+            case "camera follow pos":
+                if ((event.variable1 == null || StringTools.trim(event.variable1) == "")
+                    && (event.variable2 == null || StringTools.trim(event.variable2) == "")) {
+                    setCameraFocus("auto");
+                } else {
+                    var x = event.variable1 == null ? Math.NaN : Std.parseFloat(event.variable1);
+                    var y = event.variable2 == null ? Math.NaN : Std.parseFloat(event.variable2);
+                    if (Math.isFinite(x) && Math.isFinite(y)) setCameraPosition(x, y, restoring);
+                }
+            case "camera focus":
+                setCameraFocus(event.variable1);
+
 			case "change character":
 				var target = event.variable1;
 				var charName = event.variable2;
@@ -3694,9 +3643,140 @@ class PlayState extends MusicBeatState
 		#end
 	}
 
+    /** Return control to the chart, or follow a chosen character until changed. */
+    public function setCameraFocus(target:String):Void {
+        if (target == null) return;
+        var mode = StringTools.trim(target).toLowerCase();
+        if (mode != "auto" && mode != "bf" && mode != "dad" && mode != "gf") return;
+        if (mode != cameraFocusMode || isCameraOnForcedPos) cameraFocusedCharacter = null;
+        cameraFocusMode = mode;
+        isCameraOnForcedPos = false;
+        cameraManualPosition = false;
+    }
+
+    /** Lock the target without editing the camera scroll directly. */
+    public function setCameraPosition(x:Float, y:Float, snap:Bool = false):Void {
+        if (camFollow == null || camFollowPos == null || !Math.isFinite(x) || !Math.isFinite(y)) return;
+        isCameraOnForcedPos = true;
+        cameraFocusedCharacter = null;
+        cameraManualPosition = false;
+        camFollow.set(x, y);
+        if (snap) camFollowPos.setPosition(x, y);
+        rememberCameraPosition();
+    }
+
+    /** Track the actual focus rather than comparing one coordinate to a hardcoded offset.
+        Leave script-authored camFollow offsets intact as the same character moves. */
+    function updateCameraAnchor():Void {
+        if (inCutscene || isCameraOnForcedPos) {
+            cameraFocusedCharacter = null;
+            return;
+        }
+        var focus:Character = null;
+        var isPlayerFocus:Bool = false;
+        switch (cameraFocusMode) {
+            case "bf": focus = boyfriend; isPlayerFocus = true;
+            case "dad": focus = dad;
+            case "gf": focus = gf;
+            default:
+                var index = Std.int(Math.max(0, Math.floor(curStep / 16)));
+                var section = SONG.notes[index];
+                if (section == null) return;
+                isPlayerFocus = section.mustHitSection;
+                focus = isPlayerFocus ? boyfriend : dad;
+        }
+        if (focus == null) return;
+        var midX = focus.x + focus.width * 0.5;
+        var midY = focus.y + focus.height * 0.5;
+        var x = midX + (isPlayerFocus ? -100 : focus == gf ? 0 : 150);
+        var y = midY + (focus == gf ? 0 : -100);
+        // Keep the existing stage-specific framing.
+        if (isPlayerFocus) {
+            switch (curStage) {
+                case "limo": x = midX - 300;
+                case "mall": y = midY - 200;
+                case "school", "schoolEvil": x = midX - 300; y = midY - 250;
+            }
+        } else if (focus == dad) {
+            switch (dad.curCharacter) {
+                case "mom": y = midY;
+                case "senpai", "senpai-angry": x = midX - 100; y = midY - 430;
+            }
+        }
+        if (focus.cameraOffset != null && focus.cameraOffset.length >= 2) {
+            x += focus.cameraOffset[0];
+            y += focus.cameraOffset[1];
+        }
+        var changed = focus != cameraFocusedCharacter;
+        if (changed) camFollow.set(x, y);
+        else if (x != cameraAnchorX || y != cameraAnchorY)
+            camFollow.set(camFollow.x + x - cameraAnchorX, camFollow.y + y - cameraAnchorY);
+        cameraAnchorX = x;
+        cameraAnchorY = y;
+        cameraFocusedCharacter = focus;
+        if (!changed) return;
+
+        if (focus == dad || isPlayerFocus) {
+            if (abot != null && abotLookDir != isPlayerFocus) {
+                abotLookDir = isPlayerFocus;
+                if (isPlayerFocus) abot.lookRight(); else abot.lookLeft();
+            }
+            if (focus == dad && dad.curCharacter == "mom" && vocals != null) vocals.volume = 1;
+            if (SONG.song.toLowerCase() == "tutorial") {
+                if (isPlayerFocus) FlxTween.tween(camGame, {zoom: 1}, Conductor.stepCrochet * 4 / 1000, {ease: FlxEase.elasticInOut});
+                else tweenCamIn();
+            }
+            #if sys
+            callOnScripts(isPlayerFocus ? "bfTurn" : "dadTurn", []);
+            #end
+        }
+    }
+
+    function rememberCameraPosition():Void {
+        if (camFollow == null || camFollowPos == null) return;
+        cameraLastX = camFollowPos.x;
+        cameraLastY = camFollowPos.y;
+        cameraLastTargetX = camFollow.x;
+        cameraLastTargetY = camFollow.y;
+        cameraSnapshotReady = true;
+    }
+
+    function updateCameraMotion(elapsed:Float):Void {
+        if (camFollow == null || camFollowPos == null) return;
+        if (inCutscene) {
+            cameraFocusedCharacter = null;
+            rememberCameraPosition();
+            return;
+        }
+        var positionChanged = cameraSnapshotReady && (camFollowPos.x != cameraLastX || camFollowPos.y != cameraLastY);
+        var targetChanged = cameraSnapshotReady && (camFollow.x != cameraLastTargetX || camFollow.y != cameraLastTargetY);
+        if (isCameraOnForcedPos) {
+            // A script can directly set/tween camFollowPos, or supply a smooth
+            // target through camFollow. Don't overwrite a manual camera position.
+            if (positionChanged) cameraManualPosition = true;
+            else if (targetChanged) cameraManualPosition = false;
+        } else {
+            cameraManualPosition = false;
+        }
+        if (!cameraManualPosition) {
+            var weight = CameraMotion.weight(elapsed, 2.4 * cameraSpeed);
+            camFollowPos.setPosition(FlxMath.lerp(camFollowPos.x, camFollow.x, weight),
+                FlxMath.lerp(camFollowPos.y, camFollow.y, weight));
+        }
+        rememberCameraPosition();
+    }
+
+    function updateCameraZoom(elapsed:Float):Void {
+        if (!camZooming) return;
+        var weight = CameraMotion.weight(elapsed, -Math.log(0.95) * 60 * cameraZoomSpeed);
+        camGame.zoom = FlxMath.lerp(camGame.zoom, defaultCamZoom, weight);
+        camHUD.zoom = FlxMath.lerp(camHUD.zoom, 1, weight);
+    }
+
 	function snapCamFollowToPos(x:Float, y:Float) {
 		camFollow.set(x, y);
 		camFollowPos.setPosition(x, y);
+        rememberCameraPosition();
 	}
 
 	function endSong():Void

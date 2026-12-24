@@ -407,7 +407,7 @@ class PreferencesSubstate extends MusicBeatSubstate
 			case 'Note Splashes':
 				daText = "Visual burst effects when hitting notes.";
 			case 'Camera Zooms':
-				daText = "Camera slightly zooms in on hits.";
+				daText = "Camera pulses with the beat.";
 			default:
 				if (selectedOption.description != null && selectedOption.description.length > 0) {
 					daText = selectedOption.description;

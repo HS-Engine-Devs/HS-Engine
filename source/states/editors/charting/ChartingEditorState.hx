@@ -46,7 +46,8 @@ class ChartingEditorState extends MusicBeatState
 	var validEvents:Array<EventListData> = [
 		{ eventName: "bpm change", var1Hint: "New BPM", var2Hint: null, info: "Changes the song's tempo" },
 		{ eventName: "play animation", var1Hint: "Animation name", var2Hint: "Target (e.g., bf, dad)", info: "Plays a character's animation" },
-		{ eventName: "camera follow pos", var1Hint: "X", var2Hint: "Y", info: "Sets camera follow position" },
+		{ eventName: "camera follow pos", var1Hint: "X (blank = auto)", var2Hint: "Y (blank = auto)", info: "Smoothly locks camera position; leave both blank to release" },
+        { eventName: "camera focus", var1Hint: "auto / bf / dad / gf", var2Hint: null, info: "Changes the camera focus until the next focus event" },
 		{ eventName: "change character", var1Hint: "Target (bf/dad/gf)", var2Hint: "Character name", info: "Changes the character during the song" },
 		{ eventName: "screen shake", var1Hint: "Intensity", var2Hint: "Duration (seconds)", info: "Shakes the screen" },
 		{ eventName: "flash", var1Hint: "Duration (seconds)", var2Hint: "Color (e.g., 'red', '#FF0000')", info: "Screen flash with specified color" },
