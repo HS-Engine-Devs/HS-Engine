@@ -393,6 +393,7 @@ class ChartingEditorState extends MusicBeatState
         testReturnFile = null;
         testReturnFromMenu = false;
         normalizeSong();
+        Logger.info("Chart opened: " + _song.song + " | BPM=" + _song.bpm + " | sections=" + _song.notes.length);
         curSection = Std.int(FlxMath.bound(lastSection, 0, _song.notes.length - 1));
         FlxG.mouse.visible = true;
         FlxG.save.bind('funkin', 'ninjamuffin99');
@@ -895,6 +896,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 
     function loadSong(daSong:String):Void
     {
+        Logger.debug("Preparing chart audio: " + daSong);
         resetAudioWaveforms();
         audioSong = daSong;
         if (FlxG.sound.music != null) FlxG.sound.music.stop();
@@ -910,12 +912,13 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             if (!Std.isOfType(voiceAsset, String) || openfl.Assets.exists(cast voiceAsset))
                 vocals.loadEmbedded(voiceAsset);
         } catch (e:Dynamic) {
-            Logger.log("Chart editor: voices unavailable: " + e);
+            Logger.warn("Chart editor: voices unavailable: " + e);
         }
         vocals.volume = muteVocals ? 0 : 1;
         FlxG.sound.list.add(vocals);
         FlxG.sound.music.pause();
         vocals.pause();
+        Logger.success("Chart audio ready: " + daSong + " (" + Std.int(FlxG.sound.music.length) + " ms)");
         clearGridChunks();
         FlxG.sound.music.onComplete = function() {
             if (loopSection && loopIndex < _song.notes.length) {
@@ -2656,6 +2659,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 
     function launchPlayState():Void {
         if (leaving || _file != null || subState != null || FlxG.sound.music == null) return;
+        Logger.info("Launching full chart test: " + _song.song);
         testReturnSnapshot = snapshotSong();
         testReturnBaseline = savedChartSnapshot;
         testReturnFile = activeChartFile;
@@ -2676,6 +2680,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         if (leaving || _file != null || subState != null || FlxG.sound.music == null) return;
         togglePlayback(false);
         var start = FlxG.sound.music.time;
+        Logger.info("Starting chart preview: " + _song.song + " at " + Std.int(start) + " ms");
         var fields:Array<FlxInputText> = [typingShit, stageInput, gfInput, inputNoteType, sustainInput, eventVar1, eventVar2];
         for (field in fields)
             if (field != null) field.hasFocus = false;
@@ -2689,6 +2694,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             persistentDraw = oldDraw;
             seek(position);
             lastSection = curSection;
+            Logger.info("Chart preview finished at " + Std.int(position) + " ms");
             showStatus("Preview finished - playback paused");
         }));
     }
@@ -2762,6 +2768,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                 var loaded = choice != null ? ChartEditorDocument.loadFile(choice)
                     : ChartEditorDocument.load(song, Highscore.formatSong(song, diff));
                 if (!ChartEditorDocument.hasAudio(loaded)) throw "Missing instrumental";
+                Logger.info("Reloading chart: " + song);
                 PlayState.SONG = loaded;
                 PlayState.storyDifficultyText = choice != null ? choice.difficulty.toUpperCase() : diff.toUpperCase();
                 if (choice != null) PlayState.storyWeek = choice.week;
@@ -2769,6 +2776,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                 stopForDeparture();
                 system.StateTransition.switchTo(new ChartingEditorState(false, null, choice, openedFromEditorMenu));
             } catch (e:Dynamic) {
+                Logger.error("Could not reload chart " + song + ": " + e);
                 showStatus("Could not reload chart or audio");
             }
         });
@@ -2790,6 +2798,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                     if (Std.isOfType(folder, String) && Std.isOfType(file, String))
                         choice = ChartEditorCatalog.find(cast folder, cast file);
                 }
+                Logger.info("Restoring chart autosave: " + recovered.song);
                 PlayState.SONG = recovered;
                 PlayState.storyDifficultyText = choice != null ? choice.difficulty.toUpperCase() :
                     (info != null && Std.isOfType(Reflect.field(info, "difficulty"), String)
@@ -2800,6 +2809,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                 // Recovering an autosave is not the same as exporting a chart.
                 system.StateTransition.switchTo(new ChartingEditorState(false, savedChartSnapshot, choice, openedFromEditorMenu));
             } catch (e:Dynamic) {
+                Logger.error("Chart autosave restore failed: " + e);
                 showStatus("Invalid autosave or missing audio");
             }
         });
@@ -2845,6 +2855,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 			_file.addEventListener(openfl.events.Event.CANCEL, onSaveCancel);
 			_file.addEventListener(IOErrorEvent.IO_ERROR, onSaveError);
             try {
+                Logger.info("Exporting chart: " + chartExportStem() + ".json");
                 _file.save(data.trim(), chartExportStem() + ".json");
             } catch (e:Dynamic) {
                 if (_file != null) onSaveError(null);
@@ -2861,7 +2872,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         savedChartSnapshot = pendingSaveSnapshot;
         pendingSaveSnapshot = null;
         refreshDirty();
-        FlxG.log.notice("Successfully saved LEVEL DATA.");
+        Logger.success("Chart export completed: " + _song.song);
         showStatus("Chart saved");
 	}
 
@@ -2875,6 +2886,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
         _file = null;
         pendingSaveSnapshot = null;
+        Logger.debug("Chart export cancelled");
         showStatus("Save cancelled");
     }
 
@@ -2888,7 +2900,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
 		_file = null;
         pendingSaveSnapshot = null;
-        FlxG.log.error("Problem saving Level data");
+        Logger.error("Chart export failed: " + _song.song);
         showStatus("Could not save chart");
 	}
     override public function destroy():Void {

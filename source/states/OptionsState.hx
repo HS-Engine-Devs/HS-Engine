@@ -44,6 +44,7 @@ class OptionsState extends MusicBeatState {
 	override function closeSubState() {
 		super.closeSubState();
 		Config.save();
+		Logger.info("Preferences saved after closing options panel");
 	}
 
 	override function update(elapsed:Float) {
@@ -68,6 +69,7 @@ class OptionsState extends MusicBeatState {
     }
 
 	function openSelectedOption(label:String) {
+		Logger.info("Options action: " + label);
 		switch(label) {
 			case 'Preferences':
                 openSubState(new PreferencesSubstate());

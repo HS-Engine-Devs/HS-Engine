@@ -37,6 +37,12 @@ class StateTransition extends Sprite
     var openingSeconds:Float = MENU_OPEN_SECONDS;
     var fallback:Void->Void;
     var previous:FlxState;
+    var previousStateName:String = "<boot>";
+    var switchStartedAt:Int = 0;
+
+    static function stateName(state:FlxState):String {
+        return state == null ? "<boot>" : Type.getClassName(Type.getClass(state));
+    }
     var rawSwitch:Bool = false;
     var solidCover:Bool = false;
     var coverWidth:Int = -1;
@@ -49,6 +55,7 @@ class StateTransition extends Sprite
         parent.addChild(instance);
         FlxG.signals.preStateSwitch.add(instance.beforeSwitch);
         FlxG.signals.postStateSwitch.add(instance.afterSwitch);
+        Logger.debug("Global state transition installed");
     }
 
     public static function run(action:Void->Void, ?onTimeout:Void->Void, allowCovered:Bool = false, gameplay:Bool = false):Void
@@ -146,7 +153,7 @@ class StateTransition extends Sprite
         try {
             action();
         } catch (error:Dynamic) {
-            Logger.log("Error: state transition: " + error);
+            Logger.error("State transition failed: " + error);
             recover();
         }
     }
@@ -154,6 +161,9 @@ class StateTransition extends Sprite
     function beforeSwitch():Void
     {
         previous = FlxG.state;
+        previousStateName = stateName(previous);
+        switchStartedAt = Lib.getTimer();
+        Logger.debug("Leaving state " + previousStateName);
         rawSwitch = phase == IDLE || phase == OPENING;
         pending = null;
         phase = COVERED;
@@ -166,10 +176,13 @@ class StateTransition extends Sprite
     {
         age = 0;
         lastTick = Lib.getTimer();
+        Logger.success("State ready: " + previousStateName + " -> " + stateName(FlxG.state)
+            + " (" + Std.int(Math.max(0,lastTick-switchStartedAt)) + " ms)");
 
         // The temporary TitleState must never be exposed, including when a mod
         // uses a timer or FlxG.switchState instead of the HScript helper.
         if (hiddenTitle()) {
+            Logger.debug("Hidden TitleState route; retaining black transition until the menu opens");
             phase = COVERED;
             cover();
             previous = null;
@@ -244,12 +257,14 @@ class StateTransition extends Sprite
         fallback = null;
         age = 0;
         if (action != null) {
+            Logger.warn("Transition recovery: invoking fallback route");
             execute(action);
         } else if (hiddenTitle()) {
-            Logger.log("Warn: hidden menu route timed out; using the default menu.");
+            Logger.warn("Hidden menu route timed out; using the default menu");
             FlxG.switchState(new states.MainMenuState());
         } else {
             // A script that did not actually switch must not leave the window black.
+            Logger.warn("Transition recovery: revealing " + stateName(FlxG.state));
             openingSeconds = isGameplayState(FlxG.state) ? OPEN_SECONDS : MENU_OPEN_SECONDS;
             phase = OPENING;
         }

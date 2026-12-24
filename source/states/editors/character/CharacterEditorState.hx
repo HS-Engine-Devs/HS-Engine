@@ -488,6 +488,7 @@ class CharacterEditorState extends MusicBeatState {
     }
 
     function loadChar(id:String):Bool {
+        Logger.debug("Loading character: " + id);
         var next:Character = null;
         try {
             // No gameplay-specific dances, Tankman song lookup, or Pico mapping.
@@ -529,6 +530,8 @@ class CharacterEditorState extends MusicBeatState {
         fitCharacter();
         setBrowser(false);
         updateTitle();
+        Logger.success("Character ready: " + id + " | animations=" + char.animationsArray.length
+            + " | format=" + (char.adobeAtlas != null ? "Adobe Animate" : "sprite atlas"));
         message("Loaded " + id + (char.adobeAtlas != null ? " / Adobe Animate" : ""));
         return true;
     }
@@ -1159,7 +1162,7 @@ class CharacterEditorState extends MusicBeatState {
         if (statusText == null) return;
         statusText.color = error ? Theme.DANGER : Theme.ACCENT;
         statusText.text = fit(value, statusText.fieldWidth, 13);
-        Logger.log(value);
+        if (error) Logger.warn(value); else Logger.info(value);
     }
 
     var lastAtlasDrawError:String = null;

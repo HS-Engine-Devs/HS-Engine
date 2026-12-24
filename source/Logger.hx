@@ -39,6 +39,7 @@ private typedef RepeatedLog = {
 class Logger {
     public static var dateColorCode:String = "\x1b[36m";
     public static var classColorCode:String = "\x1b[35m";
+    public static var scriptCategoryColorCode:String = "\x1b[38;5;208m";
     public static var methodColorCode:String = "\x1b[34m";
     public static var lineNumberColorCode:String = "\x1b[90m";
     public static var levelColorCode:String = "\x1b[32m";
@@ -256,12 +257,28 @@ class Logger {
         return emitted;
     }
 
+    /** Decode the existing script source convention without changing write() or LogEntry.
+        Split only the first space: mod directories and filenames may contain spaces. */
+    public static function sourceParts(source:String):{category:String,location:String} {
+        if (source != null && source.startsWith("SCRIPT/")) {
+            var separator = source.indexOf(" ");
+            if (separator > 7) {
+                var path = source.substr(separator+1);
+                return {category:source.substr(0,separator),location:path == "" ? "<script>" : path};
+            }
+            if (separator == -1 && source.length > 7) return {category:source,location:"<script>"};
+        }
+        return {category:"",location:source == null ? "ENGINE" : source};
+    }
+
     static function emitUnlocked(level:String,source:String,hook:String,line:Int,text:String):String {
         var date = Date.now();
         var millis = Std.int(date.getTime() % 1000);
         var timestamp = date.toString()+"."+StringTools.lpad(Std.string(millis),"0",3);
-        var location = source + (hook == "" ? "" : "::"+hook) + (line > 0 ? ":"+line : "");
-        var plain = timestamp + " ["+level+"] ["+location+"] "+text;
+        var parts = sourceParts(source);
+        var location = parts.location + (hook == "" ? "" : "::"+hook) + (line > 0 ? ":"+line : "");
+        var plain = timestamp + " ["+level+"] " + (parts.category == "" ? "" : "["+parts.category+"] ")
+            + "["+location+"] "+text;
         var record:LogEntry = {id:++nextEntryId, timestamp:timestamp, level:level,
             source:source, hook:hook, line:line, text:text, plain:plain};
         levelColorCode = color(level);
@@ -279,9 +296,11 @@ class Logger {
     public static function formatConsoleEntry(entry:LogEntry):String {
         if (!colorsEnabled) return entry.plain;
         var reset = "\x1b[0m";
+        var parts = sourceParts(entry.source);
         return dateColorCode + entry.timestamp + reset + " "
-            + color(entry.level) + "[" + entry.level + "]" + reset + " ["
-            + classColorCode + entry.source + reset
+            + color(entry.level) + "[" + entry.level + "]" + reset + " "
+            + (parts.category == "" ? "" : scriptCategoryColorCode + "[" + parts.category + "]" + reset + " ")
+            + "[" + classColorCode + parts.location + reset
             + (entry.hook == "" ? "" : "::" + methodColorCode + entry.hook + reset)
             + (entry.line <= 0 ? "" : ":" + lineNumberColorCode + entry.line + reset)
             + "] " + entry.text;

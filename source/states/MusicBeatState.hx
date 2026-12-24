@@ -75,7 +75,7 @@ class MusicBeatState extends FlxUIState
 		#end
 
 		if (transIn != null)
-			Logger.log('reg ' + transIn.region);
+			Logger.debug("Transition region for " + curState + ": " + transIn.region);
 
 		super.create();
 

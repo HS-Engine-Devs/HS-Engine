@@ -49,6 +49,7 @@ class GameOverSubstate extends MusicBeatSubstate
 
 		super();
 
+		Logger.info("Game over: " + daSong + " | stage=" + daStage + " | position=" + Std.int(Conductor.songPosition) + " ms");
 		Conductor.songPosition = 0;
 
 		bf = new Boyfriend(x, y, daBf);

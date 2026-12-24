@@ -132,6 +132,7 @@ class PauseSubState extends MusicBeatSubstate
 		if (accepted)
 		{
 			var daSelected:String = menuItems[curSelected];
+			Logger.info("Pause menu action: " + daSelected);
 
 			switch (daSelected)
 			{

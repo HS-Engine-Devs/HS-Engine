@@ -53,10 +53,12 @@ class TitleState extends MusicBeatState
 	override public function create():Void
 	{
 		if (Logger.logFilePath == null) Logger.init();
+		Logger.info("TitleState initialized; hidden menu route=" + autoMenu);
 		// A temporary title route should not reload saved settings over live ones.
 		if (!autoMenu || reloadOnRoute || PlayerSettings.player1 == null) {
 			Config.load();
 			Highscore.load();
+			Logger.debug("Preferences and highscores loaded");
 		}
 		PlayerSettings.init();
 

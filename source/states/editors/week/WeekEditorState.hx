@@ -527,6 +527,7 @@ class WeekEditorState extends MusicBeatState {
     function openWeek(data:WeekData,file:String,source:String,index:Int,saved:Bool):Void {
         clearFocus();
         weekFile = copyWeek(data);
+        Logger.info("Week editor: " + file + " from " + source + " | tracks=" + weekFile.songs.length);
         weekName = file;
         sourceName = source;
         selectedEntry = index;
@@ -1297,7 +1298,7 @@ class WeekEditorState extends MusicBeatState {
         if (statusText==null) return;
         statusText.color=error?Theme.DANGER:Theme.ACCENT;
         statusText.text=fit(text,statusText.fieldWidth,13);
-        Logger.log(text);
+        if (error) Logger.warn(text); else Logger.info(text);
     }
 
     override function update(elapsed:Float):Void {

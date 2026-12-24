@@ -386,6 +386,9 @@ class PlayState extends MusicBeatState
 		if (SONG == null)
 			SONG = Song.loadFromJson('tutorial');
 
+		Logger.info("Preparing " + SONG.song + " / " + storyDifficultyText + " | BPM=" + SONG.bpm
+			+ " | mode=" + (chartTestMode ? "CHART TEST" : isStoryMode ? "STORY" : "FREEPLAY")
+			+ " | events=" + songEvents.length);
 		Conductor.mapBPMChanges(SONG);
 		Conductor.changeBPM(SONG.bpm);
         if (chartTestMode) {
@@ -1544,6 +1547,7 @@ class PlayState extends MusicBeatState
 		#if sys
 		callOnScripts("createPost", []);
 		#end
+        Logger.success("PlayState ready: " + SONG.song + " | stage=" + curStage + " | player=" + SONG.player1 + " | opponent=" + SONG.player2);
         if (chartTestMode && chartSeekStart >= 0) {
             // createPost may have changed health or replaced the icons.
             syncHealthHud(true);
@@ -1971,6 +1975,7 @@ class PlayState extends MusicBeatState
 	{
 		if (startedCountdown || countdownPrepared) return;
 		countdownPrepared = true;
+		Logger.debug("Countdown prepared for " + SONG.song);
 
 		if (skipCountdown || startOnTime > 0 || (chartTestMode && chartSeekStart >= 0)) skipArrowStartTween = true;
 
@@ -2512,6 +2517,7 @@ class PlayState extends MusicBeatState
 	function startSong():Void
 	{
         var seeking = chartTestMode && chartSeekStart >= 0;
+        Logger.info("Starting song: " + SONG.song + (seeking ? " (seek to " + chartSeekStart + " ms)" : ""));
         var seekPosition:Float = 0;
 		startingSong = false;
 
@@ -2662,12 +2668,11 @@ class PlayState extends MusicBeatState
 			daBeats += 1;
 		}
 
-		// Logger.log(unspawnNotes.length);
-		// playerCounter += 1;
-
 		unspawnNotes.sort(sortByShit);
 
 		generatedMusic = true;
+		Logger.success("Chart generated: " + noteData.length + " sections, " + unspawnNotes.length
+			+ " note sprites (including sustains), voices=" + SONG.needsVoices);
 	}
 
 	function sortByShit(Obj1:Note, Obj2:Note):Int
@@ -2762,6 +2767,8 @@ class PlayState extends MusicBeatState
 				startTimer.active = false;
 		}
 
+		if (SubState != null) Logger.info("Opening gameplay substate: " + Type.getClassName(Type.getClass(SubState))
+			+ " at " + Std.int(Conductor.songPosition) + " ms");
 		super.openSubState(SubState);
 	}
 
@@ -2781,6 +2788,7 @@ class PlayState extends MusicBeatState
 			FlxTween.globalManager.forEach(function(twn:FlxTween) if(!twn.finished) twn.active = true);
 
 			paused = false;
+			Logger.info("Gameplay resumed at " + Std.int(Conductor.songPosition) + " ms");
 
 			#if desktop
 			if (startTimer == null || startTimer.finished)
@@ -3665,6 +3673,8 @@ class PlayState extends MusicBeatState
 	function endSong():Void
 	{
         if (isChartSeeking) return;
+        Logger.info("Song finished: " + SONG.song + " | score=" + songScore + " | misses=" + songMisses
+            + (chartTestMode ? " | chart test" : ""));
 		canPause = false;
 		deathCounter = 0;
 		FlxG.sound.music.volume = 0;
@@ -3720,8 +3730,7 @@ class PlayState extends MusicBeatState
 				if (storyDifficultyText.toLowerCase() != "normal")
 					difficulty += '-${storyDifficultyText.toLowerCase()}';
 
-				Logger.log('LOADING NEXT SONG');
-			    Logger.log(PlayState.storyPlaylist[0].toLowerCase() + difficulty);
+				Logger.info("Loading next story chart: " + PlayState.storyPlaylist[0].toLowerCase() + difficulty);
 
 				if (SONG.song.toLowerCase() == 'eggnog')
 				{
@@ -3748,7 +3757,7 @@ class PlayState extends MusicBeatState
 		}
 		else
 		{
-			Logger.log('WENT BACK TO FREEPLAY??');
+			Logger.info("Returning to Freeplay after song completion");
 			if (goToFreeplay)
 			    FlxG.switchState(new FreeplayState());
 		}

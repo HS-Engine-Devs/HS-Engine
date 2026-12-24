@@ -224,6 +224,7 @@ class EditorMenuState extends MusicBeatState
             case 3: next = new states.editors.week.WeekEditorState();
         }
         if (next != null) {
+            Logger.info("Opening editor: " + Type.getClassName(Type.getClass(next)));
             leaving = true;
             FlxG.mouse.visible = false;
             system.StateTransition.switchTo(next);

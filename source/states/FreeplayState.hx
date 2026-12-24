@@ -58,6 +58,7 @@ class FreeplayState extends MusicBeatState
 				var songListPath:String = ModPaths.modPath(modFolder.folder, 'data/songList.txt');
 				if (ModPaths.exists(songListPath)) {
 				    var songList = modTxtFile(songListPath);
+				    Logger.debug("Mod song list: " + modFolder.folder + " (" + songList.length + " entries)");
 					for (i in 0...songList.length) {
 						var data:Array<String> = songList[i].split(":");
 						var diffsStr = data[3];
@@ -76,6 +77,7 @@ class FreeplayState extends MusicBeatState
 		DiscordClient.changePresence("In the Freeplay Menu", null);
 		#end
 
+		Logger.info("Freeplay catalog loaded: " + songs.length + " songs");
 		var isDebug:Bool = false;
 
 		#if debug
@@ -235,17 +237,18 @@ class FreeplayState extends MusicBeatState
 			if (!Assets.exists(Paths.json('charts/' + songs[curSelected].songName.toLowerCase() + '/' + poop)))
 		    #end
 			{
+				Logger.warn("Missing chart: " + songs[curSelected].songName + "/" + poop + ".json");
 				openSubState(new substates.MissingFileSubstate(poop));
 			}
 			else
 			{
-				Logger.log(poop);
+				Logger.info("Selected song: " + songs[curSelected].songName + " / " + curDiffString + " (chart=" + poop + ")");
 
 				PlayState.SONG = Song.loadFromJson(poop, songs[curSelected].songName.toLowerCase());
 				PlayState.isStoryMode = false;
 				PlayState.storyDifficultyText = curDiffString.toUpperCase();
 				PlayState.storyWeek = songs[curSelected].week;
-				Logger.log('CUR WEEK' + PlayState.storyWeek);
+				Logger.success("Chart loaded; week=" + PlayState.storyWeek);
 				LoadingState.loadAndSwitchState(new PlayState());
 			}
 		}

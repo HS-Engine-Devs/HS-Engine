@@ -312,6 +312,7 @@ class StageEditorState extends MusicBeatState {
 	var jsonWasNull:Bool = false;
 
 	function loadStageJSON(stage:String = "") {
+		Logger.debug("Opening stage document: " + stage);
 		if (stageToLoad != '<NO STAGES>') {
 			var crapJSON = null;
 			#if sys
@@ -325,8 +326,10 @@ class StageEditorState extends MusicBeatState {
 			if (crapJSON != null) {
 				jsonWasNull = false;
 				stageFile = json;
+				Logger.success("Stage document loaded: " + stage);
 			} else {
 				jsonWasNull = true;
+				Logger.warn("Stage document unavailable: " + stage);
 			}
 		} else {
 			stageFile = {
@@ -679,7 +682,7 @@ class StageEditorState extends MusicBeatState {
 		_file.removeEventListener(Event.CANCEL, onSaveCancel);
 		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
 		_file = null;
-		Logger.log("Successfully saved LEVEL DATA.");
+		Logger.success("Stage export completed");
 	}
 
 	function onSaveCancel(_):Void {
@@ -694,7 +697,7 @@ class StageEditorState extends MusicBeatState {
 		_file.removeEventListener(Event.CANCEL, onSaveCancel);
 		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
 		_file = null;
-		Logger.log("Error: Problem saving Level data");
+		Logger.error("Stage export failed");
 	}
 
 	function saveStageShit() {

@@ -24,15 +24,20 @@ class MenuRouter
     static function resolve(?source:MusicBeatState):Void
     {
         #if sys
-        if (source != null && source.scriptState != null && source.scriptState.tryMenuHook()) return;
+        if (source != null && source.scriptState != null && source.scriptState.tryMenuHook()) {
+            Logger.info("Menu route handled by state script");
+            return;
+        }
 
         // A state may not define its own hook. Use the CURRENT active TitleState
         // hook, including when a mod was just enabled/disabled in the library.
         if (!Std.isOfType(source, TitleState) && ModPaths.script("data/states/TitleState") != null) {
+            Logger.info("Routing through active mod TitleState hook");
             FlxG.switchState(new TitleState(true));
             return;
         }
         #end
+        Logger.info("Opening standard main menu");
         FlxG.switchState(new MainMenuState());
     }
 
@@ -48,6 +53,7 @@ class MenuRouter
         try {
             var path = ModPaths.script("data/states/" + name);
             if (path != null && ModPaths.exists(path)) {
+                Logger.info("Opening custom state: " + name + " (" + path + ")");
                 StateTransition.switchTo(new ModScriptState(path));
                 return true;
             }

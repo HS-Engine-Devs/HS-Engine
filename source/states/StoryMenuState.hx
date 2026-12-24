@@ -95,7 +95,7 @@ class StoryMenuState extends MusicBeatState
 		grpLocks = new FlxTypedGroup<FlxSprite>();
 		add(grpLocks);
 
-		Logger.log("Line 88");
+		Logger.info("Story week catalog loaded: " + weekData.length + " weeks");
 		
 		#if desktop
 		// Updating Discord Rich Presence
@@ -114,7 +114,6 @@ class StoryMenuState extends MusicBeatState
 			// weekThing.updateHitbox();
 		}
 
-		Logger.log("Line 107");
 
 		for (char in 0...3)
 		{
@@ -126,7 +125,6 @@ class StoryMenuState extends MusicBeatState
 		difficultySelectors = new FlxGroup();
 		add(difficultySelectors);
 
-		Logger.log("Line 119");
 
 		leftArrow = new FlxSprite(grpWeekText.members[0].x + grpWeekText.members[0].width + 10, grpWeekText.members[0].y + 10);
 		leftArrow.frames = ui_tex;
@@ -145,7 +143,6 @@ class StoryMenuState extends MusicBeatState
 		rightArrow.animation.play('idle');
 		difficultySelectors.add(rightArrow);
 
-		Logger.log("Line 138");
 
 		add(yellowBG);
 		add(grpWeekCharacters);
@@ -163,7 +160,7 @@ class StoryMenuState extends MusicBeatState
 		changeWeek();
 		changeDifficulty();
 
-		Logger.log("Line 156");
+		Logger.success("Story menu ready; current week=" + weekNames[curWeek]);
 
 		super.create();
 	}
@@ -263,7 +260,7 @@ class StoryMenuState extends MusicBeatState
 			var diffic = CoolUtil.songDifficulties[curDifficulty];
 			var poop:String = Highscore.formatSong(PlayState.storyPlaylist[0].toLowerCase(), diffic);
 
-			Logger.log(poop);
+			Logger.info("Story launch: " + weekNames[curWeek] + " / " + diffic + " (" + PlayState.storyPlaylist.length + " songs, first chart=" + poop + ")");
 
 			PlayState.storyDifficultyText = CoolUtil.songDifficulties[curDifficulty];
 
@@ -283,7 +280,7 @@ class StoryMenuState extends MusicBeatState
 		curDifficulty = FlxMath.wrap(curDifficulty + change, 0, CoolUtil.songDifficulties.length - 1);
 
 		var diff:String = CoolUtil.songDifficulties[curDifficulty].toLowerCase().trim();
-		Logger.log(diff);
+		Logger.debug("Story difficulty: " + diff);
 
 		sprDifficulty.changeDiff(diff);
 

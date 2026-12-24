@@ -408,6 +408,8 @@ class ModState extends MusicBeatState {
         var oldFolder = selectedIndex >= 0 && selectedIndex < mods.length ? mods[selectedIndex].folder : null;
         clearArtwork();
         mods = [for (modFolder in ModPaths.getModFolders()) ModSupport.getModMetadata(modFolder.folder)];
+        var enabledCount = [for (mod in mods) if (mod.enabled) mod].length;
+        Logger.info("Mod catalog: " + enabledCount + " enabled / " + mods.length + " installed");
         selectedIndex = mods.length > 0 ? Std.int(Math.max(0, Math.min(selectedIndex, mods.length - 1))) : -1;
         if (oldFolder != null)
             for (i in 0...mods.length) if (mods[i].folder == oldFolder) { selectedIndex = i; break; }
@@ -623,6 +625,7 @@ class ModState extends MusicBeatState {
     }
 
     private function refreshLibrary():Void {
+        Logger.info("Refreshing installed mods");
         ModPaths.loadMods();
         refreshed = true;
         scriptState = new system.ModSupport.ModScripts();
@@ -635,6 +638,7 @@ class ModState extends MusicBeatState {
         var selectedMod = mods[selectedIndex];
         ModPaths.toggleMod(selectedMod.folder, !selectedMod.enabled);
         selectedMod.enabled = ModPaths.isModEnabled(selectedMod.folder);
+        Logger.info("Mod " + selectedMod.folder + " is now " + (selectedMod.enabled ? "enabled" : "disabled"));
         toggled = true;
         // Existing hooks came from the previous active mod set.
         scriptState = new system.ModSupport.ModScripts();
@@ -656,6 +660,7 @@ class ModState extends MusicBeatState {
         var changed = ModMenuRefresh.changed(originalEnabled, currentEnabled);
         var restart = ModMenuRefresh.requiresRestart(originalEnabled, currentEnabled,
             originalRestart, currentRestart, refreshed);
+        Logger.info("Leaving mod library: changed=" + changed + ", refreshed=" + refreshed + ", restart=" + restart);
 
         if (changed || refreshed) {
             Paths.invalidateModAssets();
@@ -667,6 +672,7 @@ class ModState extends MusicBeatState {
         }
 
         if (restart) {
+            Logger.info("Performing soft restart to apply mod configuration");
             // A soft restart re-enters TitleState exactly once. Flixel releases the
             // old state normally; it does not reset the application or Discord.
             if (FlxG.sound.music != null) FlxG.sound.music.stop();

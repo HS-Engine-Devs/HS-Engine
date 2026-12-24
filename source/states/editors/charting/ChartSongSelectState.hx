@@ -283,12 +283,14 @@ class ChartSongSelectState extends MusicBeatState {
         showSelection();
         status.color = Theme.DANGER;
         status.text = message;
+        Logger.error("Chart picker: " + message);
     }
 
     function openSelected():Void {
         if (leaving || loading || system.StateTransition.isBusy()) return;
         var choice = currentChart();
         if (choice == null) return;
+        Logger.info("Opening chart: " + choice.folder + "/" + choice.file + " (" + choice.difficulty + ")");
         search.hasFocus = false;
         loading = true;
         requestID++;
@@ -304,7 +306,7 @@ class ChartSongSelectState extends MusicBeatState {
         try {
             song = ChartEditorDocument.loadFile(choice);
         } catch (e:Dynamic) {
-            Logger.log("Chart picker: " + e);
+            Logger.error("Chart JSON could not be loaded: " + e);
             finishError(id, "Invalid or missing chart JSON: " + choice.file);
             return;
         }
@@ -313,6 +315,7 @@ class ChartSongSelectState extends MusicBeatState {
             if (leaving || requestID != id || !loading) return;
             prepareLibraries(choice, id, function() {
                 if (leaving || requestID != id || !loading) return;
+                Logger.success("Chart and audio prepared: " + choice.folder + "/" + choice.file);
                 rememberedSong = choice.folder;
                 rememberedFile = choice.file;
                 PlayState.SONG = song;

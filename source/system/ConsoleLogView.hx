@@ -17,6 +17,7 @@ typedef ConsoleRow = {
 class ConsoleLogView {
     public static inline var TEXT:Int = 0xDCE5F0;
     public static inline var TIME:Int = 0x69D7DE;
+    public static inline var SCRIPT_CATEGORY:Int = 0xF5A766;
     public static inline var SOURCE:Int = 0xD99CF2;
     public static inline var HOOK:Int = 0x83B4FF;
     public static inline var LINE:Int = 0x8B99AD;
@@ -41,13 +42,19 @@ class ConsoleLogView {
     }
 
     static function wrapEntry(entry:LogEntry, columns:Int):Array<ConsoleRow> {
+        var parts = Logger.sourceParts(entry.source);
         var pieces:Array<ConsoleSpan> = [
             {text:entry.timestamp, color:TIME},
             {text:" ", color:TEXT},
             {text:"["+entry.level+"]", color:levelColor(entry.level)},
-            {text:" [", color:TEXT},
-            {text:entry.source, color:SOURCE}
+            {text:" ", color:TEXT}
         ];
+        if (parts.category != "") {
+            pieces.push({text:"["+parts.category+"]",color:SCRIPT_CATEGORY});
+            pieces.push({text:" ",color:TEXT});
+        }
+        pieces.push({text:"[",color:TEXT});
+        pieces.push({text:parts.location,color:SOURCE});
         if (entry.hook != "") {
             pieces.push({text:"::", color:TEXT});
             pieces.push({text:entry.hook, color:HOOK});

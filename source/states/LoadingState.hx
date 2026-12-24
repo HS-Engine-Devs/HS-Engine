@@ -35,6 +35,7 @@ class LoadingState extends MusicBeatState
 	
 	override function create()
 	{
+		Logger.info("Loading gameplay assets for " + PlayState.SONG.song);
 		logo = new FlxSprite(-150, -100);
 		logo.frames = Paths.getSparrowAtlas('logoBumpin');
 		logo.antialiasing = true;
@@ -56,6 +57,7 @@ class LoadingState extends MusicBeatState
 		(
 			function (lib)
 			{
+				Logger.debug("Songs asset manifest ready");
 				callbacks = new MultiCallback(onLoad);
 				var introComplete = callbacks.add("introComplete");
 				checkLoadSong(getSongPath());
@@ -72,7 +74,7 @@ class LoadingState extends MusicBeatState
 				new FlxTimer().start(system.StateTransition.OPEN_SECONDS + MIN_TIME,
 					function(_) introComplete());
 			}
-		);
+		).onError(function(error) { Logger.error("Songs manifest failed: " + error); });
 	}
 	
 	function checkLoadSong(path:String)
@@ -86,13 +88,19 @@ class LoadingState extends MusicBeatState
 			// @:privateAccess
 			// library.pathGroups.set(symbolPath, [library.__cacheBreak(symbolPath)]);
 			var callback = callbacks.add("song:" + path);
-			Assets.loadSound(path).onComplete(function (_) { callback(); });
+			Logger.debug("Loading audio: " + path);
+			Assets.loadSound(path).onComplete(function (_) {
+				Logger.debug("Audio ready: " + path);
+				callback();
+			}).onError(function(error) { Logger.error("Audio load failed: " + path + ": " + error); });
+		} else {
+			Logger.debug("Audio cache hit: " + path);
 		}
 	}
 	
 	function checkLibrary(library:String)
 	{
-		Logger.log(Assets.hasLibrary(library));
+		Logger.debug("Checking asset library " + library + "; registered=" + Assets.hasLibrary(library));
 		if (Assets.getLibrary(library) == null)
 		{
 			@:privateAccess
@@ -100,7 +108,11 @@ class LoadingState extends MusicBeatState
 				throw "Missing library: " + library;
 			
 			var callback = callbacks.add("library:" + library);
-			Assets.loadLibrary(library).onComplete(function (_) { callback(); });
+			Logger.debug("Loading asset library: " + library);
+			Assets.loadLibrary(library).onComplete(function (_) {
+				Logger.debug("Asset library ready: " + library);
+				callback();
+			}).onError(function(error) { Logger.error("Asset library failed: " + library + ": " + error); });
 		}
 	}
 	
@@ -128,6 +140,7 @@ class LoadingState extends MusicBeatState
 	
 	function onLoad()
 	{
+		Logger.success("Required gameplay assets ready; switching to target state");
 		system.StateTransition.run(function() {
 			if (stopMusic && FlxG.sound.music != null)
 				FlxG.sound.music.stop();
@@ -164,12 +177,15 @@ class LoadingState extends MusicBeatState
 			&& (!PlayState.SONG.needsVoices || isSoundLoaded(getVocalPath()))
 			&& isLibraryLoaded("shared");
 		
-		if (!loaded)
+		if (!loaded) {
+			Logger.info("Required assets not cached; opening LoadingState");
 			return new LoadingState(target, stopMusic);
+		}
 		#end
 		if (stopMusic && FlxG.sound.music != null)
 			FlxG.sound.music.stop();
 		
+		Logger.debug("No loading screen required; switching directly");
 		return target;
 	}
 	

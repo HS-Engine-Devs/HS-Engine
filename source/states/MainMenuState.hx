@@ -135,6 +135,7 @@ class MainMenuState extends MusicBeatState
 
 			if (controls.ACCEPT)
 			{
+				Logger.info("Main menu action: " + optionShit[curSelected]);
 				selectedSomethin = true;
 				FlxG.sound.play(Paths.sound('confirmMenu'));
 
