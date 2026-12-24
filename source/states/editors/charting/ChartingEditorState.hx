@@ -1117,7 +1117,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         fixedButton(panelX + globalW + 8, 19, globalW, 33, "Redo", redo);
         fixedButton(panelX + (globalW + 8) * 2, 19, globalW, 33, "Save Chart", function() saveLevel(), "primary");
         if (openedFromEditorMenu)
-            fixedButton(panelX + (globalW + 8) * 3, 19, globalW, 33, "Back", requestExit);
+            fixedButton(panelX + (globalW + 8) * 3, 19, globalW, 33, "ESC Back", requestExit);
 
         // Left transport and status card.
         fixedSprite(ChartEditorTheme.box(18, 84, leftW, bodyHeight, ChartEditorTheme.PANEL));
