@@ -217,7 +217,7 @@ class PreferencesSubstate extends MusicBeatSubstate
 				var useCheckbox:Bool = true;
 				if (useCheckbox)
 				{
-					var checkbox:CheckboxThingie = new CheckboxThingie(optionText.x - 105, optionText.y, false);
+					var checkbox:CheckboxThingie = new CheckboxThingie(optionText.x - 105, optionText.y, Config.getBool(options[i].name));
 					checkbox.sprTracker = optionText;
 					checkboxArray.push(checkbox);
 					checkboxNumber.push(i);
@@ -340,8 +340,8 @@ class PreferencesSubstate extends MusicBeatSubstate
 			for (i in 0...checkboxArray.length) {
 				if (checkboxNumber[i] != curSelected) continue;
 				var checkbox = checkboxArray[i];
-				var checked = Config.getOptionValue(options[curSelected].name) == true;
-				if (checkbox.daValue != checked) checkbox.daValue = checked;
+				// The setter is idempotent and can repair a stale visual state.
+				checkbox.daValue = Config.getBool(options[curSelected].name);
 				break;
 			}
 		}
@@ -574,9 +574,7 @@ class PreferencesSubstate extends MusicBeatSubstate
 			var checkbox:CheckboxThingie = checkboxArray[i];
 			if(checkbox != null) {
 				var optionName:String = options[checkboxNumber[i]].name;
-				var optionValue:Dynamic = Config.getOptionValue(optionName);
-				var checked:Bool = Std.isOfType(optionValue, Bool) && optionValue == true;
-				if (checkbox.daValue != checked) checkbox.daValue = checked;
+				checkbox.daValue = Config.getBool(optionName);
 			}
 		}
 	}
@@ -610,15 +608,14 @@ class CheckboxThingie extends FlxSprite
 	}
 
 	private function set_daValue(check:Bool):Bool {
-		if (check) {
-			if(animation.curAnim.name != 'checked') {
-			    animation.play('checked', true);
-			    offset.set(22, 90);
-			}
-		} else {
-			animation.play('unchecked', true);
-			offset.set();
-		}
-		return check;
+		// Store the actual value; returning check alone does not update a Haxe property.
+		daValue = check;
+		var targetAnim = check ? "checked" : "unchecked";
+		if (animation.curAnim == null || animation.curAnim.name != targetAnim)
+			animation.play(targetAnim, true);
+
+		// Both directions update the offset, including a refresh of the current value.
+		if (check) offset.set(22, 90); else offset.set();
+		return daValue;
 	}
 }
