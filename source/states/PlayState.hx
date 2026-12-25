@@ -4690,24 +4690,24 @@ class PlayState extends MusicBeatState
 
             if (note.noteType == "weekend-1-cockgun") {
 				boyfriend.danceLockout = true;
-				boyfriend.playAnim('cock', true);
+				boyfriend.playAction("cock", true);
 				FlxG.sound.play(Paths.sound("Gun_Prep", "weekend1"));
                 createCharacterGlow();
 				createBullet();
 			} else if (note.noteType == "weekend-1-firegun") {
-				boyfriend.playAnim('shoot', true);
 				boyfriend.danceLockout = true;
+				boyfriend.playAction("shoot", true);
 				finishedShooting = false;
 
-				Logger.log("SHOOT ANIM STARTED");
+				Logger.log("SHOOT ACTION STARTED");
 
-				if (boyfriend.animation.curAnim.name == "shoot" && boyfriend.animation.curAnim != null)
+				if (boyfriend.animation.curAnim != null && boyfriend.animation.curAnim.name == "shoot")
 				{
 					boyfriend.animation.finishCallback = function(name)
 					{
-						if (!finishedShooting)
+						if (!finishedShooting && name == "shoot")
 						{
-							Logger.log("SHOOT FINISHED");
+							Logger.log("SHOOT ACTION FINISHED");
 							finishedShooting = true;
 							boyfriend.danceLockout = false;
 							boyfriend.dance();
