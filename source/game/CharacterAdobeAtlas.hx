@@ -1,6 +1,7 @@
 package game;
 
 import flixel.FlxG;
+import flixel.FlxCamera;
 import flixel.FlxSprite;
 import flixel.graphics.FlxGraphic;
 import flixel.graphics.frames.FlxAtlasFrames;
@@ -45,6 +46,10 @@ class CharacterAdobeAtlas {
     var drawMatrix = new FlxMatrix();
     var screen = FlxPoint.get();
     var tint = new ColorTransform();
+    var neutralTint = new ColorTransform();
+    var atlasTint:shaders.AdobeTintShader;
+    var lastTintColor:Int = -1;
+    var lastTintAlpha:Float = -1;
     var destroyed = false;
     var failed = false;
 
@@ -249,6 +254,52 @@ class CharacterAdobeAtlas {
         return names;
     }
 
+    /** Use the exact same transform for rendering and framing. */
+    function prepareWorldMatrix(owner:FlxSprite,bounds:AdobeBounds,x:Float,y:Float):Void {
+        worldMatrix.identity();
+        worldMatrix.translate(-bounds.left,-bounds.top);
+        if (owner.flipX) { worldMatrix.scale(-1,1); worldMatrix.translate(logicalWidth,0); }
+        if (owner.flipY) { worldMatrix.scale(1,-1); worldMatrix.translate(0,logicalHeight); }
+        worldMatrix.translate(-owner.origin.x,-owner.origin.y);
+        worldMatrix.scale(owner.scale.x,owner.scale.y);
+        if (owner.angle != 0) worldMatrix.rotate(owner.angle*Math.PI/180);
+        worldMatrix.translate(x-owner.offset.x+owner.origin.x,y-owner.offset.y+owner.origin.y);
+    }
+
+    /** Actual drawable bounds of a pose, without the transparent driver or
+        unrelated animations. Used once for a stable, wide stage camera. */
+    public function poseWorldBounds(owner:FlxSprite,slot:Int,out:FlxRect):Bool {
+        if (destroyed || failed || slot < 0 || slot >= poses.length) return false;
+        try {
+            var pose = poses[slot];
+            var bounds = pose.clip == "" ? atlasBounds : symbolBoundsByClip.get(pose.clip);
+            if (bounds == null) bounds = atlasBounds;
+            prepareWorldMatrix(owner,bounds,owner.x,owner.y);
+            var left = Math.POSITIVE_INFINITY;
+            var top = Math.POSITIVE_INFINITY;
+            var right = Math.NEGATIVE_INFINITY;
+            var bottom = Math.NEGATIVE_INFINITY;
+            for (limb in getPose(slot)) {
+                var frame = sprites.get(limb.sprite);
+                if (frame == null) continue;
+                var m = limb.matrix;
+                for (i in 0...4) {
+                    var x:Float = i % 2 == 0 ? 0 : frame.sourceSize.x;
+                    var y:Float = i < 2 ? 0 : frame.sourceSize.y;
+                    var tx = m.a*x + m.c*y + m.tx;
+                    var ty = m.b*x + m.d*y + m.ty;
+                    var wx = worldMatrix.a*tx + worldMatrix.c*ty + worldMatrix.tx;
+                    var wy = worldMatrix.b*tx + worldMatrix.d*ty + worldMatrix.ty;
+                    left = Math.min(left,wx); right = Math.max(right,wx);
+                    top = Math.min(top,wy); bottom = Math.max(bottom,wy);
+                }
+            }
+            if (!Math.isFinite(left) || !Math.isFinite(top) || right <= left || bottom <= top) return false;
+            out.set(left,top,right-left,bottom-top);
+            return true;
+        } catch (_:Dynamic) { return false; }
+    }
+
     public function renderPose(owner:FlxSprite,slot:Int):Void {
         if (destroyed || failed || slot < 0 || slot >= poses.length || !owner.visible || owner.alpha <= 0) return;
         try {
@@ -261,18 +312,28 @@ class CharacterAdobeAtlas {
             tint.greenMultiplier = ((color>>8)&255)/255;
             tint.blueMultiplier = (color&255)/255;
             tint.alphaMultiplier = owner.alpha;
-            var cameras = owner.cameras == null ? FlxG.cameras.list : owner.cameras;
+            // Match normal FlxSprite camera routing. Never render an unassigned
+            // character into HUD/overlay cameras just because they exist.
+            var cameras = owner.cameras == null ? FlxCamera.defaultCameras : owner.cameras;
+            if (cameras == null) cameras = [FlxG.camera];
+            var shader = owner.shader;
+            var transform = tint;
+            // Direct atlas batching can lose the RGB color transform on the
+            // tile renderer. Use an explicit per-atlas tint without doubling it.
+            if (!FlxG.renderBlit && shader == null && ((color & 0xFFFFFF) != 0xFFFFFF || owner.alpha != 1)) {
+                if (atlasTint == null) atlasTint = new shaders.AdobeTintShader();
+                if (color != lastTintColor || owner.alpha != lastTintAlpha) {
+                    atlasTint.setTint(tint.redMultiplier,tint.greenMultiplier,tint.blueMultiplier,owner.alpha);
+                    lastTintColor = color;
+                    lastTintAlpha = owner.alpha;
+                }
+                shader = atlasTint;
+                transform = neutralTint;
+            }
             for (camera in cameras) {
                 if (camera == null || !camera.visible || !camera.exists) continue;
                 owner.getScreenPosition(screen,camera);
-                worldMatrix.identity();
-                worldMatrix.translate(-bounds.left,-bounds.top);
-                if (owner.flipX) { worldMatrix.scale(-1,1); worldMatrix.translate(logicalWidth,0); }
-                if (owner.flipY) { worldMatrix.scale(1,-1); worldMatrix.translate(0,logicalHeight); }
-                worldMatrix.translate(-owner.origin.x,-owner.origin.y);
-                worldMatrix.scale(owner.scale.x,owner.scale.y);
-                if (owner.angle != 0) worldMatrix.rotate(owner.angle*Math.PI/180);
-                worldMatrix.translate(screen.x-owner.offset.x+owner.origin.x,screen.y-owner.offset.y+owner.origin.y);
+                prepareWorldMatrix(owner,bounds,screen.x,screen.y);
                 for (limb in limbs) {
                     var frame = sprites.get(limb.sprite);
                     var m = limb.matrix;
@@ -288,7 +349,7 @@ class CharacterAdobeAtlas {
                     } else frame.prepareMatrix(drawMatrix);
                     drawMatrix.concat(partMatrix);
                     drawMatrix.concat(worldMatrix);
-                    camera.drawPixels(frame,pixels,drawMatrix,tint,owner.blend,owner.antialiasing,owner.shader);
+                    camera.drawPixels(frame,pixels,drawMatrix,transform,owner.blend,owner.antialiasing,shader);
                 }
             }
         } catch (e:Dynamic) {

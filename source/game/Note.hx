@@ -81,7 +81,9 @@ class Note extends FlxSprite
 		if (noteJson != null) {
 			var spriteAntialiasing:Bool = true;
 			var spriteScale:Float = 0;
-			var isIgnoreNote = true;
+			// Visual-only skins must not silently disable engine-owned combat notes.
+			// An explicit isIgnoreNote field still takes precedence.
+			var isIgnoreNote:Bool = PlayState.resolveCombatNoteType(noteType) == null;
 
 			if (noteJson.antialiasing != null)
 				spriteAntialiasing = noteJson.antialiasing;

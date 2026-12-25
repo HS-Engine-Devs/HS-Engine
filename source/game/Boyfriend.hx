@@ -21,14 +21,17 @@ class Boyfriend extends Character
 		if (!debugMode && animation.curAnim != null)
 		{
             // Character.update owns holdTimer for every player skin.
-			if (animation.curAnim.name.endsWith('miss') && animation.curAnim.finished && !debugMode && !danceLockout)
+			if (animation.curAnim.name.endsWith('miss') && animation.curAnim.finished && !debugMode && canAutoAnim)
 			{
 				playAnim('idle', true, false, 10);
 			}
 
-			if (animation.curAnim.name == 'firstDeath' && animation.curAnim.finished && startedDeath)
+			// Death screens need a continuous pose even if a character's
+			// deathLoop metadata was exported with loop=false.
+			if (startedDeath && animation.curAnim.finished && animation.getByName('deathLoop') != null
+				&& (animation.curAnim.name == 'firstDeath' || animation.curAnim.name == 'deathLoop'))
 			{
-				playAnim('deathLoop');
+				playAnim('deathLoop', true);
 			}
 		}
 

@@ -16,6 +16,7 @@ class ABot extends FlxTypedSpriteGroup<FlxSprite>
 	public var eyeBack:FlxSprite;
 	public var bg:FlxSprite;
 	public var visualizer:ABotVisualizer;
+    public var lightingSource:FlxSprite;
 
 	public function new(x:Float, y:Float) {
 		super(x, y);
@@ -45,6 +46,14 @@ class ABot extends FlxTypedSpriteGroup<FlxSprite>
 		add(visualizer);
 		add(system);
 	}
+
+    override public function draw():Void {
+        // The group tint propagates to all cabinet layers, including the
+        // nested visualizer. Match the spectator's live lightning tween.
+        if (lightingSource != null && color != lightingSource.color)
+            color = lightingSource.color;
+        super.draw();
+    }
 
 	public function setAudioSource(source:FlxSound):Void{
 		visualizer.snd = source;

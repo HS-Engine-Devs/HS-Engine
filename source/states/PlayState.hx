@@ -1,6 +1,5 @@
 package states;
 
-import flixel.util.FlxAxes;
 import openfl.filters.BlurFilter;
 #if desktop
 import system.Discord.DiscordClient;
@@ -10,7 +9,11 @@ import game.StrumVisuals;
 import game.SustainMath;
 import game.SingAnimationTiming;
 import game.CameraMotion;
+import game.ArenaLayout;
 import game.GhostTapInput;
+import game.NoteBehaviorRegistry;
+import game.NativeNoteActions;
+import system.EventDuration;
 import system.Section.SwagSection;
 import system.Song.SwagSong;
 import shaders.WiggleEffect.WiggleEffectType;
@@ -166,6 +169,21 @@ class PlayState extends MusicBeatState
     // Song-time endpoint of successfully hit holds; autoplay has no held keys.
     var playerHoldEndMs:Float = -1;
     var missPressThisFrame:Bool = false;
+    var noteBehaviors:NoteBehaviorRegistry<Note> = new NoteBehaviorRegistry<Note>();
+    var nativeNoteActions:NativeNoteActions = new NativeNoteActions();
+    var nativeNoteSounds:Map<String, Sound> = new Map();
+    // Live rhythm-combat state, indexed by side: 0 = player, 1 = opponent.
+    // Timestamps use the song clock, so a pause cannot burn the window.
+    var combatAttackVariant:Array<Int> = [0, 0];
+    var combatCounterUntil:Array<Float> = [-1, -1];
+    var combatChargeUntil:Array<Float> = [-1, -1];
+    // Track the actual played animation (including compatibility aliases),
+    // rather than assuming all valid combat animations start with "combat".
+    var combatActivePoses:Map<Character, String> = new Map();
+    var combatPoseReports:Map<String, Bool> = new Map();
+    var combatPhaseReports:Map<String, Bool> = new Map();
+    var combatLastHeadTime:Float = -1;
+    var combatFinalLocked:Bool = false;
 
 	public var boyfriendGroup:FlxTypedGroup<Boyfriend>;
 	public var dadGroup:FlxTypedGroup<Character>;
@@ -194,6 +212,11 @@ class PlayState extends MusicBeatState
 	private static var prevCamFollowPos:FlxObject;
 
     public var isCameraOnForcedPos:Bool = false;
+    var arenaFrameReady:Bool = false;
+    var arenaCameraX:Float = 0;
+    var arenaCameraY:Float = 0;
+    var arenaCenteredStrums:Bool = false;
+    var arenaLayout:ArenaLayout = new ArenaLayout();
 
 	public var strumLineNotes:FlxTypedGroup<FlxSprite>;
 	public var playerStrums:FlxTypedGroup<FlxSprite>;
@@ -282,6 +305,9 @@ class PlayState extends MusicBeatState
 
 	var rainShader:shaders.RainShader;
 	var rainInensityEnd:Float = 0;
+    var rainIntensityTween:FlxTween;
+    var rainIntensityExplicit:Bool = false;
+    var rainSpeedTween:FlxTween;
 
 	var dimSprite:FlxSprite;
 	var kickedCan:AtlasSprite;
@@ -309,6 +335,7 @@ class PlayState extends MusicBeatState
 
 	var lightningTimer:Float = 3;
 	var lightningActive:Bool = true;
+    var lightningTweens:Array<FlxTween> = [];
 
 	var abot:ABot;
 	var abotLookDir:Bool = false;
@@ -948,7 +975,10 @@ class PlayState extends MusicBeatState
 				    defaultCamZoom = 0.75;
 				    curStage = 'phillyBlazin';
 
-		            var scrollingSky = new FlxBackdrop(Paths.image("phillyBlazin/skyBlur", "weekend1"), 0x10);
+		            // Legacy flixel-addons: ScrollX, ScrollY, RepeatX, RepeatY.
+		            // Repeat on both axes to cover the viewport at every camera zoom.
+		            // Only velocity.x moves, so the sky still scrolls horizontally.
+		            var scrollingSky = new FlxBackdrop(Paths.image("phillyBlazin/skyBlur", "weekend1"), 0, 0, true, true);
 		            scrollingSky.setPosition(-600, -175);
 		            scrollingSky.scrollFactor.set();
 		            scrollingSky.scale.set(1.75, 1.75);
@@ -957,12 +987,14 @@ class PlayState extends MusicBeatState
 		            scrollingSky.antialiasing = true;
 		            add(scrollingSky);
 
-		            scrollingSkyAdd = new FlxBackdrop(Paths.image("phillyBlazin/skyBlur", "weekend1"), 0x10);
-		            scrollingSkyAdd.setPosition(-600, -175);
-		            scrollingSkyAdd.scrollFactor.set();
-		            scrollingSkyAdd.scale.set(1.75, 1.75);
+		            scrollingSkyAdd = new FlxBackdrop(Paths.image("phillyBlazin/skyBlur", "weekend1"), 0, 0, true, true);
+		            // Keep the overlay's transform tied to the base layer so
+                        // editing one sky cannot misalign the other.
+                        scrollingSkyAdd.setPosition(scrollingSky.x, scrollingSky.y);
+                        scrollingSkyAdd.scrollFactor.set(scrollingSky.scrollFactor.x, scrollingSky.scrollFactor.y);
+                        scrollingSkyAdd.scale.set(scrollingSky.scale.x, scrollingSky.scale.y);
 		            scrollingSkyAdd.updateHitbox();
-		            scrollingSkyAdd.velocity.x = -35;
+		            scrollingSkyAdd.velocity.x = scrollingSky.velocity.x;
 		            scrollingSkyAdd.antialiasing = true;
 		            scrollingSkyAdd.blend = BlendMode.ADD;
 		            scrollingSkyAdd.visible = false;
@@ -985,9 +1017,9 @@ class PlayState extends MusicBeatState
 		            streetBlur.antialiasing = true;
 		            add(streetBlur);
 
-		            streetBlurMultiply = new FlxSprite(-600 + 152, -175 + 70).loadGraphic(Paths.image("phillyBlazin/streetBlur", "weekend1"));
-		            streetBlurMultiply.scrollFactor.set(0.2, 0.2);
-		            streetBlurMultiply.scale.set(1.75, 1.75);
+		            streetBlurMultiply = new FlxSprite(streetBlur.x, streetBlur.y).loadGraphic(Paths.image("phillyBlazin/streetBlur", "weekend1"));
+                        streetBlurMultiply.scrollFactor.set(streetBlur.scrollFactor.x, streetBlur.scrollFactor.y);
+                        streetBlurMultiply.scale.set(streetBlur.scale.x, streetBlur.scale.y);
 		            streetBlurMultiply.updateHitbox();
 		            streetBlurMultiply.antialiasing = true;
 		            streetBlurMultiply.blend = BlendMode.MULTIPLY;
@@ -995,12 +1027,20 @@ class PlayState extends MusicBeatState
 		            add(streetBlurMultiply);
 
 		            additionalLighten = new FlxSprite().makeGraphic(1, 1, 0xFFFFFFFF);
-		            additionalLighten.scale.set(1280/defaultCamZoom, 720/defaultCamZoom);
+		            additionalLighten.scale.set(FlxG.width/defaultCamZoom, FlxG.height/defaultCamZoom);
 		            additionalLighten.scrollFactor.set();
 		            additionalLighten.updateHitbox();
 		            additionalLighten.screenCenter();
 		            additionalLighten.visible = false;
 		            add(additionalLighten);
+
+                        // One diagnostic snapshot: useful for identifying a
+                        // layer transform independently of camera placement.
+                        logArenaSprite("sky",scrollingSky);
+                        logArenaSprite("skyAdditive",scrollingSkyAdd);
+                        logArenaSprite("lightning",lightning);
+                        logArenaSprite("street",streetBlur);
+                        logArenaSprite("streetMultiply",streetBlurMultiply);
 		          default:
 		          {
 		                  defaultCamZoom = 0.9;
@@ -1230,16 +1270,8 @@ class PlayState extends MusicBeatState
 				gf.x = 1453 - 203;
 				gf.y = 430;
 			case "phillyBlazin":
-				var gfPosOffset:FlxPoint = new FlxPoint(-225, -110);
-
-			    boyfriend.x = 1372;
-				boyfriend.y = 411;
-
-		        dad.x = 730;
-				dad.y = 377;
-
-		        //  gf.x = 1353 + gfPosOffset.x;
-				//  gf.y = 1090 + gfPosOffset.y;
+                boyfriend.setPosition(1372 + boyfriend.characterOffset[0], 411 + boyfriend.characterOffset[1]);
+                dad.setPosition(730 + dad.characterOffset[0], 377 + dad.characterOffset[1]);
 		}
 
 		// JSON positions are authoritative even when a chart reuses a stock song name.
@@ -1249,6 +1281,13 @@ class PlayState extends MusicBeatState
 			boyfriend.setPosition(Stage.bfPos[0] + boyfriend.characterOffset[0], Stage.bfPos[1] + boyfriend.characterOffset[1]);
 			if (SONG.player2 == "gf") dad.setPosition(gf.x,gf.y);
 		}
+
+        // Explicit camera routing also covers multi-part Adobe sprites.
+        boyfriend.cameras = [camGame];
+        dad.cameras = [camGame];
+        gf.cameras = [camGame];
+        if (abot != null) abot.cameras = [camGame];
+        if (curStage == "phillyBlazin" && !customStageLoaded) prepareArenaFraming();
 
 		gfGroup = new FlxTypedGroup<Character>();
 		boyfriendGroup = new FlxTypedGroup<Boyfriend>();
@@ -1339,8 +1378,11 @@ class PlayState extends MusicBeatState
 			boyfriend.color = 0xFFDEDEDE;
 		    dad.color = 0xFFDEDEDE;
 
-		    gf.scrollFactor.set(0.7, 0.7);
+            // The stock arena places the spectator in the same world space
+            // as its stage objects. Custom stages keep their own parallax.
+            if (!arenaFrameReady) gf.scrollFactor.set(0.7, 0.7);
 		    gf.color = 0xFF888888;
+            if (abot != null && gfVersion == "nene") abot.lightingSource = gf;
 		}
 
         if (curStage == "phillyStreets" || curStage == "phillyBlazin") {
@@ -1352,7 +1394,10 @@ class PlayState extends MusicBeatState
 			camGame.filtersEnabled = true;
 			add(rainShader);
 
-			if (SONG.song.toLowerCase() == 'darnell') {
+            if (curStage == "phillyBlazin") {
+                rainShader.uIntensity = rainStrength;
+                rainInensityEnd = rainStrength;
+            } else if (SONG.song.toLowerCase() == 'darnell') {
 				rainShader.uIntensity = 0;
 				rainInensityEnd = 0.1;
 			} else if (SONG.song.toLowerCase() == '2hot') {
@@ -1399,6 +1444,11 @@ class PlayState extends MusicBeatState
 		camFollowPos = new FlxObject(0, 0, 1, 1);
 
 		snapCamFollowToPos(camPos.x, camPos.y);
+        if (arenaFrameReady) {
+            // Do not inherit the previous song's single-character close-up.
+            prevCamFollow = null;
+            prevCamFollowPos = null;
+        }
 		if (prevCamFollow != null)
 		{
 			camFollow = prevCamFollow;
@@ -1639,6 +1689,19 @@ class PlayState extends MusicBeatState
 			var object:FlxSprite = Stage.objectMap.get(object);
 			return object;
 		});
+
+        // Register named functions in create/createPost. Execute them through
+        // the owning interpreter, retaining normal script errors/log context.
+        variables.set("registerNoteBehavior", function(type:String, phase:String, callbackName:String):Bool {
+            if (scripts.indexOf(newScript) < 0 || callbackName == null
+                || !Reflect.isFunction(variables.get(callbackName))) {
+                Logger.warn("Invalid note behavior callback: " + callbackName + " (register in create/createPost)");
+                return false;
+            }
+            return noteBehaviors.register(type, phase, function(note:Note):Bool {
+                return newScript.callFunction(callbackName, [note]) == true;
+            });
+        });
 
 		variables.set("members", members);
 
@@ -2078,7 +2141,7 @@ class PlayState extends MusicBeatState
 
 		startTimer = new FlxTimer().start(Conductor.crochet / 1000, function(tmr:FlxTimer)
 		{
-			if (gf != null && tmr.loopsLeft % Math.round(gfSpeed * gf.danceEveryNumBeats) == 0 && !gf.stunned && gf.animation.curAnim.name != null && !gf.animation.curAnim.name.startsWith("sing") && !gf.stunned)
+			if (gf != null && tmr.loopsLeft % Math.round(gfSpeed * gf.danceEveryNumBeats) == 0 && !gf.stunned && gf.animation.curAnim != null && gf.animation.curAnim.name != null && !gf.animation.curAnim.name.startsWith("sing") && !gf.stunned)
 			{
 				gf.dance();
 			}
@@ -2206,6 +2269,33 @@ class PlayState extends MusicBeatState
 		var bullet = new PicoBullet(boyfriend.x + 159, boyfriend.y + 127);
 		add(bullet);
 	}
+
+    /** Special opponent actions take priority over automatic singing.
+        Sustain segments must not restart the action or its sound/effect. */
+    function playOpponentCanAction(note:Note):Bool {
+        switch (note.noteType) {
+            case "weekend-1-lightcan":
+                if (!note.isSustainNote) {
+                    dad.playAction("lightCan", true);
+                    FlxG.sound.play(Paths.sound("Darnell_Lighter", "weekend1"));
+                }
+            case "weekend-1-kickcan":
+                if (!note.isSustainNote) {
+                    dad.playAction("kickCan", true);
+                    FlxG.sound.play(Paths.sound("Kick_Can_UP", "weekend1"));
+                    if (kickedCan != null) canKick();
+                }
+            case "weekend-1-kneecan":
+                if (!note.isSustainNote) {
+                    dad.playAction("kneeCan", true);
+                    FlxG.sound.play(Paths.sound("Kick_Can_FORWARD", "weekend1"));
+                    if (kickedCan != null) canKickForward();
+                }
+            default:
+                return false;
+        }
+        return true;
+    }
 
 	public function canKick():Void{
 		kickedCan.visible = true;
@@ -2579,12 +2669,14 @@ class PlayState extends MusicBeatState
         } else {
             FlxG.sound.music.onComplete = endSong;
             vocals.play();
-            abot.setAudioSource(FlxG.sound.music);
-            abot.startVisualizer();
+            if (abot != null) {
+                abot.setAudioSource(FlxG.sound.music);
+                abot.startVisualizer();
+            }
         }
 
-		if (curStage == "phillyStreets")
-            FlxTween.tween(rainShader, {uIntensity: rainInensityEnd}, FlxG.sound.music.length / 1000);
+		if (curStage == "phillyStreets" && !rainIntensityExplicit)
+            setRainIntensity(rainInensityEnd, FlxG.sound.music.length / 1000);
 
 		if(!seeking && startOnTime > 0)
 		{
@@ -2617,6 +2709,7 @@ class PlayState extends MusicBeatState
 	private function generateSong(dataPath:String):Void
 	{
 		var songData = SONG;
+        initializeNativeNoteActions();
 		Conductor.changeBPM(songData.bpm);
 
 		curSong = songData.song;
@@ -2638,6 +2731,10 @@ class PlayState extends MusicBeatState
 
 		var playerCounter:Int = 0;
 
+        var combatHeads:Int = 0;
+        var combatIgnored:Int = 0;
+        var combatKinds:Map<String, Bool> = new Map();
+        var combatIgnoredKinds:Map<String, Bool> = new Map();
 		var daBeats:Int = 0; // Not exactly representative of 'daBeats' lol, just how much it has looped
 		for (section in noteData)
 		{
@@ -2658,9 +2755,9 @@ class PlayState extends MusicBeatState
 				}
 
 				var noteType:String = "";
-				if (songNotes.length > 3)
+				if (songNotes.length > 3 && Std.isOfType(songNotes[3], String))
 				{
-					noteType = songNotes[3];
+					noteType = StringTools.trim(cast songNotes[3]);
 				}
 
 				var oldNote:Note;
@@ -2670,6 +2767,14 @@ class PlayState extends MusicBeatState
 					oldNote = null;
 
 				var swagNote:Note = new Note(daStrumTime, daNoteData, oldNote, false, noteType);
+                if (resolveCombatNoteType(noteType) != null) {
+                    combatHeads++;
+                    combatKinds.set(noteType, true);
+                    if (swagNote.ignoreNote) {
+                        combatIgnored++;
+                        combatIgnoredKinds.set(noteType, true);
+                    }
+                }
 				swagNote.sustainLength = songNotes[2];
 				swagNote.scrollFactor.set(0, 0);
 
@@ -2713,10 +2818,23 @@ class PlayState extends MusicBeatState
 		}
 
 		unspawnNotes.sort(sortByShit);
+        // Keep the last playable HEAD, independent of automatic sustain ticks.
+        for (note in unspawnNotes) if (!note.isSustainNote && !note.ignoreNote)
+            combatLastHeadTime = Math.max(combatLastHeadTime,note.strumTime);
 
 		generatedMusic = true;
 		Logger.success("Chart generated: " + noteData.length + " sections, " + unspawnNotes.length
 			+ " note sprites (including sustains), voices=" + SONG.needsVoices);
+        if (combatHeads > 0) {
+            var kinds = [for (id in combatKinds.keys()) id];
+            Logger.info("Combat chart: " + combatHeads + " recognized heads / "
+                + kinds.length + " note types");
+            if (combatIgnored > 0) {
+                var ignoredKinds = [for (id in combatIgnoredKinds.keys()) id];
+                Logger.warn("Combat chart: " + combatIgnored + " heads have ignoreNote=true; check note skin JSON: "
+                    + ignoredKinds.join(", "));
+            }
+        }
 	}
 
 	function sortByShit(Obj1:Note, Obj2:Note):Int
@@ -2746,7 +2864,7 @@ class PlayState extends MusicBeatState
 			var targetAlpha:Float = 1;
 			if (player < 1)
 			{
-				if(Config.middleScroll) targetAlpha = 0;
+				if (Config.middleScroll || arenaCenteredStrums) targetAlpha = 0;
 			}
 
 			if (!isStoryMode && !skipArrowStartTween)
@@ -2773,6 +2891,13 @@ class PlayState extends MusicBeatState
 			babyArrow.animation.play('static');
 			babyArrow.x += 50;
 			babyArrow.x += ((FlxG.width / 2) * player);
+            if (arenaCenteredStrums) {
+                // Both sides use one central lane set; opponent notes still
+                // dispatch normally but their receptors and notes are hidden.
+                babyArrow.x = (FlxG.width - Note.swagWidth * 4) * 0.5 + i * Note.swagWidth
+                    + (Note.swagWidth - babyArrow.width) * 0.5;
+                if (player == 0) babyArrow.visible = false;
+            }
 
 			playerStrums.forEach(function(spr:FlxSprite)
 			{
@@ -3066,15 +3191,14 @@ class PlayState extends MusicBeatState
 				// phillyCityLights.members[curLight].alpha -= (Conductor.crochet / 1000) * FlxG.elapsed;
 			case 'tank':
 				moveTank();
-			case 'phillyBlazin':
-				if (lightningActive && !inCutscene) {
-			        lightningTimer -= FlxG.elapsed;
-		        }
-
-		        if (lightningTimer <= 0){
-		        	lightningStrike();
-		        	lightningTimer = FlxG.random.float(7, 15);
-		        }
+            case 'phillyBlazin':
+                if (lightningActive && !inCutscene && !paused) {
+                    lightningTimer -= elapsed;
+                    if (lightningTimer <= 0) {
+                        triggerLightning();
+                        lightningTimer = FlxG.random.float(7, 15);
+                    }
+                }
 		}
 
 		#if sys
@@ -3116,7 +3240,7 @@ class PlayState extends MusicBeatState
 			persistentDraw = true;
 			paused = true;
 
-		    if (curStage == "phillyBlazin" && lightningSound.playing) {
+		    if (curStage == "phillyBlazin" && lightningSound != null && lightningSound.playing) {
 		    	unpauseSoundCheck = true;
 		    	lightningSound.pause();
 		    }
@@ -3393,8 +3517,8 @@ class PlayState extends MusicBeatState
 					daNote.visible = playerStrums.members[Math.floor(Math.abs(daNote.noteData))].visible;
 					daNote.alpha = playerStrums.members[Math.floor(Math.abs(daNote.noteData))].alpha;
 				} else if (!daNote.wasGoodHit) {
-					daNote.visible = strumLineNotes.members[Math.floor(Math.abs(daNote.noteData))].visible;
-					daNote.alpha = strumLineNotes.members[Math.floor(Math.abs(daNote.noteData))].alpha;
+					daNote.visible = dadStrums.members[Math.floor(Math.abs(daNote.noteData))].visible;
+					daNote.alpha = dadStrums.members[Math.floor(Math.abs(daNote.noteData))].alpha;
 				}
 
 				var strum = daNote.mustPress ? playerStrums.members[daNote.noteData] : dadStrums.members[daNote.noteData];
@@ -3426,7 +3550,9 @@ class PlayState extends MusicBeatState
 							altAnim = '-alt';
 					}
 
-					if (!dad.danceLockout)
+                    var customAnim = dispatchNoteBehavior(daNote, "opponentHit");
+                    if (playOpponentCanAction(daNote)) customAnim = true;
+					if (!customAnim && dad.canAutoAnim)
 					{
 					    switch (Math.abs(daNote.noteData))
 					    {
@@ -3457,18 +3583,6 @@ class PlayState extends MusicBeatState
 							spr.centerOffsets();
 					});
 
-					if (daNote.noteType == "weekend-1-lightcan") {
-						dad.playAnim('lightCan', true);
-						FlxG.sound.play(Paths.sound("Darnell_Lighter", "weekend1"));
-					} else if (daNote.noteType == "weekend-1-kickcan") {
-						dad.playAnim('kickCan', true);
-						FlxG.sound.play(Paths.sound("Kick_Can_UP", "weekend1"));
-						canKick();
-					} else if (daNote.noteType == "weekend-1-kneecan") {
-						dad.playAnim('kneeCan', true);
-						FlxG.sound.play(Paths.sound("Kick_Can_FORWARD", "weekend1"));
-						canKickForward();
-					}
 
 					#if sys
 					callOnScripts("dadNoteHit", [daNote]);
@@ -3588,6 +3702,33 @@ class PlayState extends MusicBeatState
 						case "gf": changeCharacter(charName, 2);
 					}
 				}
+            case "rain intensity":
+                var intensity = event.variable1 == null ? Math.NaN : Std.parseFloat(event.variable1);
+                setRainIntensity(intensity, EventDuration.seconds(event.variable2, Conductor.crochet));
+            case "rain speed":
+                var speed = event.variable1 == null ? Math.NaN : Std.parseFloat(event.variable1);
+                var args = event.variable2 == null ? [""] : event.variable2.split(";");
+                var ease = args.length > 1 ? rainEventEase(args[1]) : FlxEase.quadInOut;
+                setRainSpeed(speed, EventDuration.seconds(args[0], Conductor.crochet), ease);
+            case "set dance frequency":
+                var target = event.variable1 == null ? "" : StringTools.trim(event.variable1).toLowerCase();
+                var frequency = event.variable2 == null ? null : Std.parseInt(event.variable2);
+                var character:Character = switch (target) {
+                    case "bf": boyfriend;
+                    case "dad": dad;
+                    case "gf": gf;
+                    default: null;
+                };
+                if (character != null && frequency != null && frequency >= 0) {
+                    character.skipDance = frequency == 0;
+                    if (frequency > 0) character.danceEveryNumBeats = frequency;
+                }
+            case "lightning enabled":
+                var value = event.variable1 == null ? "" : StringTools.trim(event.variable1).toLowerCase();
+                if (value == "true" || value == "on" || value == "1") setLightningEnabled(true);
+                else if (value == "false" || value == "off" || value == "0") setLightningEnabled(false);
+            case "lightning strike":
+                if (!restoring) triggerLightning();
 			case "screen shake":
 				var intensity = Std.parseFloat(event.variable1);
 				var duration = Std.parseFloat(event.variable2);
@@ -3645,6 +3786,136 @@ class PlayState extends MusicBeatState
 		callOnScripts("resume", []);
 		#end
 	}
+
+    /** Log world coordinates and transforms once, without per-frame overhead.
+        An Adobe character's logical hitbox may differ from its visible pose. */
+    function logArenaSprite(name:String,sprite:FlxSprite):Void {
+        if (sprite == null) return;
+        Logger.info("Arena sprite " + name + " / pos=[" + sprite.x + "," + sprite.y
+            + "] / scale=[" + sprite.scale.x + "," + sprite.scale.y
+            + "] / scroll=[" + sprite.scrollFactor.x + "," + sprite.scrollFactor.y
+            + "] / hitbox=[" + sprite.width + "," + sprite.height
+            + "] / visible=" + sprite.visible);
+    }
+
+    function logArenaPose(name:String,bounds:FlxRect):Void {
+        Logger.info("Arena artwork " + name + " / rect=[" + bounds.x + "," + bounds.y
+            + "," + bounds.width + "," + bounds.height + "]");
+    }
+
+    /** Stable two-character framing; compute from the idle artwork instead
+        of per-frame changes to an atlas's full logical canvas. */
+    function prepareArenaFraming():Void {
+        var left = FlxRect.get();
+        var right = FlxRect.get();
+        var spectator = FlxRect.get();
+        dad.cameraPoseBounds(left);
+        boyfriend.cameraPoseBounds(right);
+        // Keep the stage's common center, but compact excessive empty space
+        // between the actual idle artwork of the two fighters.
+        var inset = arenaLayout.autoCompact
+            ? CameraMotion.pairInset(left.x + left.width,right.x,left.width,right.width,arenaLayout.gapRatio) : 0;
+        // Idle-pose bottom edges share a floor even if one atlas has a
+        // different registration point or logical canvas.
+        var floor = (left.y + left.height + right.y + right.height) * 0.5;
+        var leftDX = inset;
+        var rightDX = -inset;
+        var leftDY = arenaLayout.alignFeet ? floor-(left.y+left.height) : 0;
+        var rightDY = arenaLayout.alignFeet ? floor-(right.y+right.height) : 0;
+        // An explicitly authored artwork anchor takes precedence over auto
+        // compaction and floor alignment; offsets remain small corrections.
+        if (arenaLayout.opponentAnchor != null) {
+            var move = CameraMotion.anchorDelta(left.x,left.y,left.width,left.height,
+                arenaLayout.opponentAnchor[0],arenaLayout.opponentAnchor[1]);
+            leftDX = move.x;
+            leftDY = move.y;
+        }
+        if (arenaLayout.playerAnchor != null) {
+            var move = CameraMotion.anchorDelta(right.x,right.y,right.width,right.height,
+                arenaLayout.playerAnchor[0],arenaLayout.playerAnchor[1]);
+            rightDX = move.x;
+            rightDY = move.y;
+        }
+        dad.x += leftDX + arenaLayout.opponentOffset[0];
+        dad.y += leftDY + arenaLayout.opponentOffset[1];
+        boyfriend.x += rightDX + arenaLayout.playerOffset[0];
+        boyfriend.y += rightDY + arenaLayout.playerOffset[1];
+        dad.cameraPoseBounds(left);
+        boyfriend.cameraPoseBounds(right);
+        var minX = Math.min(left.x, right.x);
+        var maxX = Math.max(left.x + left.width, right.x + right.width);
+        var minY = Math.min(left.y, right.y);
+        var maxY = Math.max(left.y + left.height, right.y + right.height);
+        var middle = (minX + maxX) * 0.5;
+        var fighterHeight = Math.max(left.height,right.height);
+
+        if (gf != null && gf.visible) {
+            gf.scrollFactor.set(1,1);
+            gf.cameraPoseBounds(spectator);
+            var seatX = arenaLayout.spectatorAnchor != null ? arenaLayout.spectatorAnchor[0] : middle;
+            var seatBottom = arenaLayout.spectatorAnchor != null ? arenaLayout.spectatorAnchor[1]
+                : minY + fighterHeight * 0.78;
+            var move = CameraMotion.anchorDelta(spectator.x,spectator.y,spectator.width,spectator.height,seatX,seatBottom);
+            gf.x += move.x + arenaLayout.spectatorOffset[0];
+            gf.y += move.y + arenaLayout.spectatorOffset[1];
+            gf.cameraPoseBounds(spectator);
+            minX = Math.min(minX,spectator.x);
+            maxX = Math.max(maxX,spectator.x+spectator.width);
+            minY = Math.min(minY,spectator.y);
+            maxY = Math.max(maxY,spectator.y+spectator.height);
+            if (abot != null && gfVersion == "nene") {
+                abot.scrollFactor.set(1,1);
+                // The Adobe cabinet's outer width is not stable until it
+                // has been drawn. The static stereo background is a reliable
+                // horizontal anchor; seat its top under the actual GF pose.
+                var seatY = spectator.y + spectator.height * 0.96;
+                var cabinetTop = abot.bg.y;
+                abot.setPosition(abot.x + spectator.x + spectator.width * 0.5
+                    - (abot.bg.x + abot.bg.width * 0.5) + arenaLayout.propOffset[0],
+                    abot.y + seatY - cabinetTop + arenaLayout.propOffset[1]);
+            }
+        }
+
+        // Reserve headroom for receptors, footer HUD and action animations.
+        var fit = CameraMotion.fit(minX,minY,maxX,maxY,FlxG.width,FlxG.height,defaultCamZoom,arenaLayout.rightBias);
+        arenaCameraX = (arenaLayout.cameraAnchor != null ? arenaLayout.cameraAnchor[0] : fit.x)
+            + arenaLayout.cameraOffset[0];
+        arenaCameraY = (arenaLayout.cameraAnchor != null ? arenaLayout.cameraAnchor[1] : fit.y)
+            + arenaLayout.cameraOffset[1];
+        defaultCamZoom = arenaLayout.cameraZoom > 0 ? arenaLayout.cameraZoom : fit.zoom;
+        if (additionalLighten != null) {
+            additionalLighten.scale.set(FlxG.width / defaultCamZoom,FlxG.height / defaultCamZoom);
+            additionalLighten.updateHitbox();
+            additionalLighten.screenCenter();
+        }
+        camPos.set(arenaCameraX,arenaCameraY);
+        arenaFrameReady = true;
+        arenaCenteredStrums = true;
+        Logger.info("Arena camera: " + arenaCameraX + ", " + arenaCameraY
+            + " / zoom=" + defaultCamZoom + " / spectator=" + (gf != null ? gf.curCharacter : "none"));
+        Logger.info("Arena anchors / dad=[" + (left.x+left.width*0.5) + "," + (left.y+left.height)
+            + "] / bf=[" + (right.x+right.width*0.5) + "," + (right.y+right.height)
+            + "]" + (gf != null && gf.visible ? " / gf=[" + (spectator.x+spectator.width*0.5)
+            + "," + (spectator.y+spectator.height) + "]" : ""));
+        logArenaSprite("additionalLighten",additionalLighten);
+        logArenaSprite("opponent",dad);
+        logArenaPose("opponent",left);
+        logArenaSprite("player",boyfriend);
+        logArenaPose("player",right);
+        if (gf != null && gf.visible) {
+            logArenaSprite("spectator",gf);
+            logArenaPose("spectator",spectator);
+            if (abot != null && gfVersion == "nene") {
+                logArenaSprite("A-Bot",abot);
+                logArenaSprite("A-Bot cabinet",abot.system);
+                logArenaSprite("A-Bot panel",abot.bg);
+                logArenaSprite("A-Bot eye back",abot.eyeBack);
+                logArenaSprite("A-Bot eyes",abot.eyes);
+                logArenaSprite("A-Bot visualizer",abot.visualizer);
+            }
+        }
+        left.put(); right.put(); spectator.put();
+    }
 
     /** Return control to the chart, or follow a chosen character until changed. */
     public function setCameraFocus(target:String):Void {
@@ -3709,6 +3980,10 @@ class PlayState extends MusicBeatState
         if (focus.cameraOffset != null && focus.cameraOffset.length >= 2) {
             x += focus.cameraOffset[0];
             y += focus.cameraOffset[1];
+        }
+        if (arenaFrameReady && cameraFocusMode == "auto") {
+            x = arenaCameraX;
+            y = arenaCameraY;
         }
         var changed = focus != cameraFocusedCharacter;
         if (changed) camFollow.set(x, y);
@@ -3886,6 +4161,7 @@ class PlayState extends MusicBeatState
 					cPosX = boyfriend.x - boyfriend.characterOffset[0];
 					cPosY = boyfriend.y - boyfriend.characterOffset[1];
 					var newBoyfriend:Boyfriend = new Boyfriend(cPosX, cPosY, newCharacter);
+                    newBoyfriend.cameras = [camGame];
 					boyfriendMap.set(newCharacter, newBoyfriend);
 					boyfriendGroup.add(newBoyfriend);
 					newBoyfriend.alpha = 0;
@@ -3899,6 +4175,7 @@ class PlayState extends MusicBeatState
 					cPosX = dad.x - dad.characterOffset[0];
 					cPosY = dad.y - dad.characterOffset[1];
 					var newDad:Character = new Character(cPosX, cPosY, newCharacter);
+                    newDad.cameras = [camGame];
 					dadMap.set(newCharacter, newDad);
 					dadGroup.add(newDad);
 					newDad.alpha = 0;
@@ -3910,6 +4187,7 @@ class PlayState extends MusicBeatState
 			case 2:
 				if(!gfMap.exists(newCharacter)) {
 					var newGf:Character = new Character(gf.x, gf.y, newCharacter, false);
+                    newGf.cameras = [camGame];
 					newGf.scrollFactor.set(0.95, 0.95);
 					gfMap.set(newCharacter, newGf);
 					gfGroup.add(newGf);
@@ -3962,7 +4240,12 @@ class PlayState extends MusicBeatState
 					var lastAlpha:Float = gf.alpha;
 					gf.alpha = 0;
 					gf.active = false;
+					var lastColor = gf.color;
 					gf = gfMap.get(charName);
+                    if (curStage == "phillyBlazin" && abot != null && abot.lightingSource != null) {
+                        gf.color = lastColor;
+                        abot.lightingSource = gf;
+                    }
 					gf.alpha = lastAlpha;
 					gf.active = true;
 				}
@@ -4190,7 +4473,7 @@ class PlayState extends MusicBeatState
 
     function updatePlayerIdle(holding:Bool):Void {
         if (boyfriend == null || boyfriend.animation.curAnim == null || boyfriend.stunned
-            || boyfriend.danceLockout || boyfriend.skipDance || boyfriend.debugMode) return;
+            || !boyfriend.canAutoAnim || boyfriend.skipDance || boyfriend.debugMode) return;
         if (SingAnimationTiming.canReturnToIdle(boyfriend.animation.curAnim.name, boyfriend.holdTimer,
                 Conductor.stepCrochet, boyfriend.singDuration, holding)) {
             boyfriend.dance();
@@ -4344,7 +4627,8 @@ class PlayState extends MusicBeatState
 
             // If an older chart note expires in the same frame as a wrong
             // key press, don't replace the more immediate input animation.
-            if (!missPressThisFrame) playMissAnimation(note.noteData);
+            var customAnim = dispatchNoteBehavior(note, "miss");
+            if (!customAnim && !missPressThisFrame) playMissAnimation(note.noteData);
 		}
 	}
 
@@ -4363,6 +4647,7 @@ class PlayState extends MusicBeatState
     }
 
     function playMissAnimation(lane:Int):Void {
+        if (boyfriend != null && boyfriend.isHoldingFinalPose()) return;
         var name = GhostTapInput.missAnimation(lane);
         if (name == null) return;
         boyfriend.holdTimer = 0;
@@ -4469,7 +4754,8 @@ class PlayState extends MusicBeatState
 			    	health += 0.004;
 		    }
 
-			if (!boyfriend.danceLockout)
+            var customAnim = dispatchNoteBehavior(note, "playerHit");
+			if (!customAnim && boyfriend.canAutoAnim)
 			{
 			    switch (note.noteData)
 			    {
@@ -4810,21 +5096,426 @@ class PlayState extends MusicBeatState
 	var LIGHTNING_HOLD_DURATION = 0.15;
 	var CHARACTER_DARKEN_COLOR = 0xFF404040;
 
+    /** Optional engine-owned Haxe rules. Mod-defined note behaviors use
+        the existing HScript registry instead of a separate JSON format. */
+    function defineNativeNoteActions():Void {
+        // Example: nativeNoteActions.setRule("my-note", "playerHit",
+        //     {player: "gesture", opponent: "reaction", front: "bf"});
+    }
+
+    function initializeNativeNoteActions():Void {
+        nativeNoteActions = new NativeNoteActions();
+        nativeNoteSounds = new Map();
+        combatAttackVariant = [0, 0];
+        combatCounterUntil = [-1, -1];
+        combatChargeUntil = [-1, -1];
+        combatActivePoses = new Map();
+        combatPoseReports = new Map();
+        combatPhaseReports = new Map();
+        combatLastHeadTime = -1;
+        combatFinalLocked = false;
+        defineNativeNoteActions();
+        // Resolve existing local sound effects once, before notes start.
+        for (rule in nativeNoteActions.all()) {
+            if (rule.sound == "") continue;
+            var id = rule.soundLibrary + ":" + rule.sound;
+            if (nativeNoteSounds.exists(id)) continue;
+            try {
+                var loaded:Sound = null;
+                #if sys
+                var file = ModPaths.modFolder("sounds/" + rule.sound + "." + Paths.SOUND_EXT);
+                if (ModPaths.exists(file)) loaded = Sound.fromFile(ModPaths.physicalPath(file));
+                #end
+                if (loaded == null) {
+                    var asset = Paths.sound(rule.sound, rule.soundLibrary == "" ? null : rule.soundLibrary);
+                    if (openfl.utils.Assets.exists(asset, openfl.utils.AssetType.SOUND))
+                        loaded = openfl.utils.Assets.getSound(asset);
+                }
+                nativeNoteSounds.set(id, loaded);
+                if (loaded == null) Logger.warn("Native note SFX not found: " + id);
+            } catch (error:Dynamic) {
+                nativeNoteSounds.set(id, null);
+                Logger.warn("Native note SFX could not load: " + id + ": " + error);
+            }
+        }
+    }
+
+    function playNativeNoteAnimation(character:Character, name:String, lock:Bool):Bool {
+        if (character == null || name == null || character.animation.getByName(name) == null) return false;
+        if (lock) return character.playAction(name);
+        character.playAnim(name, true);
+        character.holdTimer = 0;
+        return true;
+    }
+
+    /** Translate external chart identifiers into the engine's own actions.
+        Exact identifiers only: unrelated weekend-1 notes still use their
+        original handlers. The aliases do not import external action rules. */
+    public static function resolveCombatNoteType(type:String):String {
+        if (type == null) return null;
+        return switch (StringTools.trim(type).toLowerCase()) {
+            case "combat-strike", "weekend-1-punchlow", "weekend-1-punchlowblocked",
+                 "weekend-1-punchlowdodged", "weekend-1-punchlowspin",
+                 "weekend-1-punchhigh", "weekend-1-punchhighblocked",
+                 "weekend-1-punchhighdodged", "weekend-1-punchhighspin":
+                "combat-strike";
+            case "combat-guard", "weekend-1-blockhigh", "weekend-1-blocklow",
+                 "weekend-1-blockspin":
+                "combat-guard";
+            case "combat-dodge", "weekend-1-dodgehigh", "weekend-1-dodgelow",
+                 "weekend-1-dodgespin":
+                "combat-dodge";
+            case "combat-feint", "weekend-1-fakeout":
+                "combat-feint";
+            case "combat-recoil", "weekend-1-hithigh", "weekend-1-hitlow",
+                 "weekend-1-hitspin":
+                "combat-recoil";
+            case "combat-counter", "weekend-1-picouppercut", "weekend-1-darnelluppercut":
+                "combat-counter";
+            case "combat-charge", "weekend-1-picouppercutprep",
+                 "weekend-1-darnelluppercutprep":
+                "combat-charge";
+            case "combat-taunt", "weekend-1-taunt":
+                "combat-taunt";
+            case "combat-recover", "weekend-1-idle":
+                "combat-recover";
+            default:
+                null;
+        };
+    }
+
+    function nextCombatAttack(side:Int):String {
+        var name = switch (combatAttackVariant[side]) {
+            case 0: "combatAttackA";
+            case 1: "combatAttackB";
+            case 2: "combatAttackC";
+            default: "combatAttackD";
+        };
+        combatAttackVariant[side] = (combatAttackVariant[side] + 1) % 4;
+        return name;
+    }
+
+    /** Compatibility names for semantic poses, independent of chart IDs.
+        Prefer the character's authored combat* names, then try names that
+        an existing character may already provide. No frames are generated. */
+    static function combatPoseAliases(name:String):Array<String> {
+        return switch (name) {
+            case "combatAttackA": ["attackA", "attack1", "punch1", "punchHigh1", "punchLow1", "attack", "punch"];
+            case "combatAttackB": ["attackB", "attack2", "punch2", "punchLow2", "punchHigh2", "attack", "punch", "punch1", "punchHigh1", "punchLow1"];
+            case "combatAttackC": ["combatAttackA", "attackC", "attack3", "punch3", "punchLow1", "attackA", "attack1", "punchHigh1", "attack", "punch"];
+            case "combatAttackD": ["combatAttackB", "attackD", "attack4", "punch4", "punchHigh2", "attackB", "attack2", "punchLow2", "attack", "punch"];
+            case "combatBurst": ["burst", "heavyAttack", "uppercut", "uppercutPunch"];
+            case "combatGuard": ["guard", "block"];
+            case "combatEvade": ["evade", "dodge"];
+            case "combatFeint": ["feint", "fakeout", "fakeHit"];
+            case "combatTaunt": ["taunt", "challenge", "pissed"];
+            case "combatCounter": ["counter", "counterAttack", "uppercut", "uppercutPunch"];
+            case "combatPrepare": ["prepare", "charge", "uppercutPrep"];
+            case "combatRecoil": ["recoil", "hurt", "hit", "hitLow", "hitHigh", "hitSpin"];
+            case "combatStagger": ["stagger", "hurt", "hit", "hitSpin", "hitHigh", "hitLow"];
+            case "combatHeavyRecoil": ["heavyRecoil", "heavyHit", "uppercutHit", "stagger", "hitSpin", "hurt"];
+            case "combatPressure": ["pressure"];
+            case "combatOverreach": ["overreach"];
+            case "combatPunish": ["punish"];
+            case "combatFumble": ["fumble", "hurt", "hit", "hitLow", "hitHigh"];
+            case "combatRecover": ["recover", "idle"];
+            default: [];
+        };
+    }
+
+    function resolveCombatPose(character:Character, name:String, fallback:String):String {
+        if (character == null || name == null) return null;
+        if (character.animation.getByName(name) != null) return name;
+        // An authored fallback is preferred over a legacy name.
+        if (fallback != null && character.animation.getByName(fallback) != null) return fallback;
+        for (alias in combatPoseAliases(name))
+            if (character.animation.getByName(alias) != null) return alias;
+        if (fallback != null && fallback != name)
+            for (alias in combatPoseAliases(fallback))
+                if (character.animation.getByName(alias) != null) return alias;
+        return null;
+    }
+
+    /** Lock one-shot animations, but never trap a character in an action loop.
+        Missing poses fall back to another authored pose or the normal note. */
+    function playCombatPose(character:Character, name:String, ?fallback:String, retainFinal:Bool = false):Bool {
+        if (character == null || name == null) return false;
+        var chosen = resolveCombatPose(character, name, fallback);
+        var reportKey = character.curCharacter + ":" + name + ":" + fallback;
+        if (!combatPoseReports.exists(reportKey)) {
+            combatPoseReports.set(reportKey, true);
+            if (chosen == null)
+                Logger.warn("Combat pose missing: " + character.curCharacter + " / " + name
+                    + "; falling back to normal note animation");
+            else if (chosen != name)
+                Logger.debug("Combat pose resolved: " + character.curCharacter + " / " + name + " -> " + chosen);
+        }
+        if (chosen == null) return false;
+        // A recovery idle is not a locked action. Everything else may finish
+        // its intro and use a bounded continuation without becoming stuck.
+        var holdSeconds = Math.isFinite(Conductor.crochet)
+            ? FlxMath.bound(Conductor.crochet / 1000, 0.12, 0.65) : 0.3;
+        if (chosen == "idle") {
+            if (!playNativeNoteAnimation(character, chosen, false)) return false;
+        } else if (!character.playBoundedAction(chosen, holdSeconds, retainFinal)) return false;
+        combatActivePoses.set(character, chosen);
+        return true;
+    }
+
+    function hasActiveCombatPose(character:Character):Bool {
+        if (character == null || character.animation.curAnim == null) return false;
+        var chosen = combatActivePoses.get(character);
+        var current = character.animation.curAnim.name;
+        return chosen != null && (current == chosen || current == chosen + "-loop" || current == chosen + "-hold");
+    }
+
+    function releaseMissingCombatPose(character:Character):Void {
+        if (character == null) return;
+        if (hasActiveCombatPose(character)) character.releaseAction();
+        combatActivePoses.remove(character);
+    }
+
+    /** An explicit action interrupts the previous action. Sustain segments
+        never spend a charge, advance alternation or trigger another reaction. */
+    function handleCombatNote(note:Note, type:String, phase:String):Bool {
+        // Late misses of earlier notes must not overwrite a completed finale.
+        if (combatFinalLocked && note.strumTime < combatLastHeadTime - 0.001) return true;
+        if (note.isSustainNote) {
+            var character:Character = phase == "opponentHit" ? dad : boyfriend;
+            // Keep a currently playing combat pose; otherwise use the normal hold.
+            return character != null && (character.isHoldingFinalPose() || (hasActiveCombatPose(character) && !character.animation.curAnim.finished));
+        }
+
+        var side:Int = phase == "opponentHit" ? 1 : 0;
+        var other:Int = 1 - side;
+        var actor:Character = side == 0 ? boyfriend : dad;
+        var partner:Character = side == 0 ? dad : boyfriend;
+        var actorFront:String = side == 0 ? "bf" : "dad";
+        var partnerFront:String = side == 0 ? "dad" : "bf";
+        var now:Float = Conductor.songPosition;
+        var beatMs:Float = Math.isFinite(Conductor.crochet) && Conductor.crochet > 0
+            ? Conductor.crochet : 500;
+
+        var actorPose:String = null;
+        var actorFallback:String = null;
+        var partnerPose:String = null;
+        var partnerFallback:String = null;
+        var front:String = actorFront;
+        var impact:Float = 0;
+
+        if (phase == "miss") {
+            // Misses retain the usual score/health penalty in noteMiss().
+            combatCounterUntil[side] = -1;
+            combatChargeUntil[side] = -1;
+            if (type == "combat-charge" || type == "combat-recover" || type == "combat-taunt") {
+                actorPose = "combatFumble";
+                actorFallback = "combatStagger";
+            } else {
+                actorPose = "combatStagger";
+                actorFallback = "combatRecoil";
+                partnerPose = "combatPunish";
+                partnerFallback = nextCombatAttack(other);
+                front = partnerFront;
+                impact = 0.0018;
+            }
+        } else {
+            switch (type) {
+                case "combat-strike":
+                    actorFallback = nextCombatAttack(side);
+                    var charged = combatChargeUntil[side] >= 0 && combatChargeUntil[side] >= now;
+                    combatChargeUntil[side] = -1;
+                    actorPose = charged ? "combatBurst" : actorFallback;
+                    partnerPose = charged ? "combatHeavyRecoil" : "combatRecoil";
+                    partnerFallback = "combatRecoil";
+                    impact = charged ? 0.0035 : 0.0014;
+
+                case "combat-guard":
+                    actorPose = "combatGuard";
+                    partnerPose = "combatPressure";
+                    partnerFallback = nextCombatAttack(other);
+                    combatCounterUntil[side] = now + beatMs;
+                    impact = 0.0007;
+
+                case "combat-dodge":
+                    actorPose = "combatEvade";
+                    partnerPose = "combatOverreach";
+                    partnerFallback = nextCombatAttack(other);
+                    combatCounterUntil[side] = now + 1.5 * beatMs;
+
+                case "combat-feint":
+                    // A feint is a short setup, not an ordinary dodge.
+                    actorPose = "combatFeint";
+                    actorFallback = "combatEvade";
+                    combatCounterUntil[side] = now + 0.75 * beatMs;
+
+                case "combat-taunt":
+                    actorPose = "combatTaunt";
+                    actorFallback = "combatPrepare";
+                    combatChargeUntil[side] = now + 1.25 * beatMs;
+
+                case "combat-recoil":
+                    // A timed reaction is still a normal successful note.
+                    // Give the reacting side a brief chance to counterattack.
+                    actorPose = "combatRecoil";
+                    actorFallback = "combatStagger";
+                    partnerPose = "combatPressure";
+                    partnerFallback = nextCombatAttack(other);
+                    front = partnerFront;
+                    combatChargeUntil[side] = -1;
+                    combatCounterUntil[side] = now + 0.5 * beatMs;
+                    impact = 0.0012;
+
+                case "combat-counter":
+                    var ready = combatCounterUntil[side] >= 0 && combatCounterUntil[side] >= now;
+                    var charged = combatChargeUntil[side] >= 0 && combatChargeUntil[side] >= now;
+                    var powered = ready || charged;
+                    combatCounterUntil[side] = -1;
+                    combatChargeUntil[side] = -1;
+                    actorFallback = nextCombatAttack(side);
+                    actorPose = powered ? "combatCounter" : actorFallback;
+                    partnerPose = powered ? "combatHeavyRecoil" : "combatRecoil";
+                    partnerFallback = "combatRecoil";
+                    impact = powered ? 0.003 : 0.0014;
+
+                case "combat-charge":
+                    actorPose = "combatPrepare";
+                    combatChargeUntil[side] = now + 2 * beatMs;
+
+                case "combat-recover":
+                    actorPose = "combatRecover";
+                    actorFallback = "idle";
+                    combatChargeUntil[side] = -1;
+                    combatCounterUntil[side] = -1;
+            }
+        }
+
+        // Do not replace the input's immediate miss pose with a late chart miss.
+        var retainFinal = arenaFrameReady && arenaLayout.holdFinalAction
+            && ArenaLayout.isFinalHead(note.strumTime,combatLastHeadTime,note.isSustainNote);
+        var skipActor = phase == "miss" && missPressThisFrame && !retainFinal;
+        var animated = !skipActor && playCombatPose(actor, actorPose, actorFallback, retainFinal);
+        var reacted = playCombatPose(partner, partnerPose, partnerFallback, retainFinal);
+        if (retainFinal && (actor.isHoldingFinalPose() || partner.isHoldingFinalPose()))
+            combatFinalLocked = true;
+        if (!animated && !skipActor) releaseMissingCombatPose(actor);
+        // Report the first live dispatch in each phase, not every note.
+        if (!combatPhaseReports.exists(phase)) {
+            combatPhaseReports.set(phase, true);
+            Logger.info("Combat dispatch: " + phase + " / " + note.noteType + " -> " + type
+                + " (actor pose=" + animated + ", reaction=" + reacted + ")");
+        }
+        if (animated || reacted) {
+            setCharacterOnTop(front);
+            if (impact > 0 && Config.camZooms && camGame != null)
+                camGame.shake(impact, 0.10);
+        }
+
+        // Only suppress the ordinary sing/miss if this side got its own pose.
+        return animated || skipActor;
+    }
+
+    function dispatchNoteBehavior(note:Note, phase:String):Bool {
+        var rule = nativeNoteActions.get(note.noteType, phase);
+        if (rule == null) {
+            var type = resolveCombatNoteType(note.noteType);
+            if (type != null) return handleCombatNote(note, type, phase);
+            return noteBehaviors.run(note.noteType, phase, note);
+        }
+        // Head-only actions don't replay sounds or alternate poses every
+        // sustain tick. They can still suppress the ordinary sing pose.
+        if (note.isSustainNote && !rule.repeatOnSustain) return rule.suppressDefault;
+        var playerName = nativeNoteActions.nextAnimation(note.noteType, phase, "player", rule.player);
+        var opponentName = nativeNoteActions.nextAnimation(note.noteType, phase, "opponent", rule.opponent);
+        var gfName = nativeNoteActions.nextAnimation(note.noteType, phase, "gf", rule.gf);
+        playNativeNoteAnimation(boyfriend, playerName, rule.lock);
+        playNativeNoteAnimation(dad, opponentName, rule.lock);
+        playNativeNoteAnimation(gf, gfName, rule.lock);
+        if (rule.front != "") setCharacterOnTop(rule.front);
+        if (rule.shake > 0 && rule.shakeDuration > 0) camGame.shake(rule.shake, rule.shakeDuration);
+        if (rule.sound != "") {
+            var sound = nativeNoteSounds.get(rule.soundLibrary + ":" + rule.sound);
+            if (sound != null) FlxG.sound.play(sound, rule.volume);
+        }
+        return rule.suppressDefault;
+    }
+
+    /** Change layer order without moving any other stage sprites. */
+    public function setCharacterOnTop(target:String):Bool {
+        if (target == null || boyfriendGroup == null || dadGroup == null) return false;
+        var mode = StringTools.trim(target).toLowerCase();
+        if (mode != "bf" && mode != "dad") return false;
+        var bfIndex = members.indexOf(boyfriendGroup);
+        var dadIndex = members.indexOf(dadGroup);
+        if (bfIndex < 0 || dadIndex < 0) return false;
+        if ((mode == "bf" && bfIndex < dadIndex) || (mode == "dad" && dadIndex < bfIndex)) {
+            members[bfIndex] = dadGroup;
+            members[dadIndex] = boyfriendGroup;
+        }
+        return true;
+    }
+
+    /** Rain control is available when a stage already installed its shader.
+        Each property owns its tween; a new request cancels only that tween. */
+    public function setRainIntensity(value:Float, duration:Float = 0):Bool {
+        if (rainShader == null || !Math.isFinite(value) || !Math.isFinite(duration) || duration < 0) return false;
+        rainIntensityExplicit = true;
+        if (rainIntensityTween != null && !rainIntensityTween.finished) rainIntensityTween.cancel();
+        rainIntensityTween = null;
+        var intensity = FlxMath.bound(value, 0, 1);
+        if (duration == 0) rainShader.uIntensity = intensity;
+        else rainIntensityTween = FlxTween.tween(rainShader, {uIntensity: intensity}, duration, {ease: FlxEase.quadInOut});
+        return true;
+    }
+
+    function rainEventEase(name:String):Float->Float {
+        return switch (StringTools.trim(name).toLowerCase()) {
+            case "linear": FlxEase.linear;
+            case "quadin": FlxEase.quadIn;
+            case "quadout": FlxEase.quadOut;
+            default: FlxEase.quadInOut;
+        };
+    }
+
+    public function setRainSpeed(value:Float, duration:Float = 0, ?ease:Float->Float):Bool {
+        if (rainShader == null || !Math.isFinite(value) || !Math.isFinite(duration) || duration < 0) return false;
+        if (rainSpeedTween != null && !rainSpeedTween.finished) rainSpeedTween.cancel();
+        rainSpeedTween = null;
+        var speed = FlxMath.bound(value, 0, 10);
+        if (duration == 0) rainShader.timeScale = speed;
+        else rainSpeedTween = FlxTween.tween(rainShader, {timeScale: speed}, duration, {ease: ease == null ? FlxEase.quadInOut : ease});
+        return true;
+    }
+
+    public function setLightningEnabled(enabled:Bool):Void {
+        lightningActive = enabled;
+    }
+
+    public function triggerLightning():Bool {
+        if (isChartSeeking || lightning == null || scrollingSkyAdd == null
+            || streetBlurMultiply == null || additionalLighten == null
+            || boyfriend == null || dad == null || gf == null) return false;
+        lightningStrike();
+        return true;
+    }
+
 	function lightningStrike(?tag:String):Void{
+        for (t in lightningTweens) if (t != null && !t.finished) t.cancel();
+        lightningTweens = [];
+        if (lightningSound != null && lightningSound.playing) lightningSound.stop();
 		scrollingSkyAdd.visible = true;
 		scrollingSkyAdd.alpha = 0.8;
-		FlxTween.tween(scrollingSkyAdd, {alpha: 0.0}, LIGHTNING_FULL_DURATION, {startDelay: LIGHTNING_HOLD_DURATION, onComplete: cleanupLightning});
+		lightningTweens.push(FlxTween.tween(scrollingSkyAdd, {alpha: 0.0}, LIGHTNING_FULL_DURATION, {startDelay: LIGHTNING_HOLD_DURATION, onComplete: cleanupLightning}));
 
 		streetBlurMultiply.visible = true;
 		streetBlurMultiply.alpha = 0.8;
-		FlxTween.tween(streetBlurMultiply, {alpha: 0.0}, LIGHTNING_FULL_DURATION, {startDelay: LIGHTNING_HOLD_DURATION});
+		lightningTweens.push(FlxTween.tween(streetBlurMultiply, {alpha: 0.0}, LIGHTNING_FULL_DURATION, {startDelay: LIGHTNING_HOLD_DURATION}));
 
 		additionalLighten.visible = true;
 		additionalLighten.alpha = 0.5;
-		FlxTween.tween(additionalLighten, {alpha: 0.0}, LIGHTNING_FADE_DURATION, {startDelay: LIGHTNING_HOLD_DURATION});
+		lightningTweens.push(FlxTween.tween(additionalLighten, {alpha: 0.0}, LIGHTNING_FADE_DURATION, {startDelay: LIGHTNING_HOLD_DURATION}));
 
 		lightning.visible = true;
-		lightning.animation.play('strike');
+		lightning.animation.play('strike', true);
 
 		if(FlxG.random.bool(65)){
 			lightning.x = FlxG.random.int(-250, 280);
@@ -4836,9 +5527,9 @@ class PlayState extends MusicBeatState
 		dad.color = CHARACTER_DARKEN_COLOR;
 		gf.color = CHARACTER_DARKEN_COLOR;
 
-		FlxTween.color(boyfriend, LIGHTNING_FADE_DURATION, CHARACTER_DARKEN_COLOR, 0xFFDEDEDE, {startDelay: LIGHTNING_HOLD_DURATION});
-		FlxTween.color(dad, LIGHTNING_FADE_DURATION, CHARACTER_DARKEN_COLOR, 0xFFDEDEDE, {startDelay: LIGHTNING_HOLD_DURATION});
-		FlxTween.color(gf, LIGHTNING_FADE_DURATION, CHARACTER_DARKEN_COLOR, 0xFF888888, {startDelay: LIGHTNING_HOLD_DURATION});
+		lightningTweens.push(FlxTween.color(boyfriend, LIGHTNING_FADE_DURATION, CHARACTER_DARKEN_COLOR, 0xFFDEDEDE, {startDelay: LIGHTNING_HOLD_DURATION}));
+		lightningTweens.push(FlxTween.color(dad, LIGHTNING_FADE_DURATION, CHARACTER_DARKEN_COLOR, 0xFFDEDEDE, {startDelay: LIGHTNING_HOLD_DURATION}));
+		lightningTweens.push(FlxTween.color(gf, LIGHTNING_FADE_DURATION, CHARACTER_DARKEN_COLOR, 0xFF888888, {startDelay: LIGHTNING_HOLD_DURATION}));
 
 		lightningSound = FlxG.sound.play(Paths.sound("Lightning" + FlxG.random.int(1, 3), "weekend1"));
 	}
@@ -4851,15 +5542,15 @@ class PlayState extends MusicBeatState
 	}
 
 	function slowRain(tag:String):Void{
-		FlxTween.tween(rainShader, {timeScale: 0.07}, 2.5, {ease: FlxEase.quadOut});
+		setRainSpeed(0.07, 2.5, FlxEase.quadOut);
 	}
 
 	function normalRain(tag:String):Void{
-		FlxTween.tween(rainShader, {timeScale: 1}, Conductor.crochet/1000, {ease: FlxEase.quadIn});
+		setRainSpeed(1, Conductor.crochet / 1000, FlxEase.quadIn);
 	}
 
 	function toggleLightning(tag:String):Void{
-		lightningActive = !lightningActive;
+		setLightningEnabled(!lightningActive);
 	}
 
     override function destroy():Void {
@@ -4872,6 +5563,12 @@ class PlayState extends MusicBeatState
             for (note in unspawnNotes) if (note != null) note.destroy();
             unspawnNotes = [];
         }
+        noteBehaviors.clear();
+        nativeNoteSounds = new Map();
+        if (rainIntensityTween != null && !rainIntensityTween.finished) rainIntensityTween.cancel();
+        if (rainSpeedTween != null && !rainSpeedTween.finished) rainSpeedTween.cancel();
+        for (t in lightningTweens) if (t != null && !t.finished) t.cancel();
+        lightningTweens = [];
         if (instance == this) Stage.reset();
         super.destroy();
 	}
@@ -4985,17 +5682,17 @@ class PlayState extends MusicBeatState
 			botplayTxt.scale.set(1.2, 1.2);
 		}
 
-		if (gf != null && curBeat % Math.round(gfSpeed * gf.danceEveryNumBeats) == 0 && !gf.stunned && gf.animation.curAnim.name != null && !gf.animation.curAnim.name.startsWith("sing") && !gf.stunned && !gf.danceLockout)
+		if (gf != null && curBeat % Math.round(gfSpeed * gf.danceEveryNumBeats) == 0 && !gf.stunned && gf.animation.curAnim != null && gf.animation.curAnim.name != null && !gf.animation.curAnim.name.startsWith("sing") && !gf.stunned && gf.canAutoAnim)
 		{
 			gf.dance();
 		}
 
-		if (curBeat % boyfriend.danceEveryNumBeats == 0 && boyfriend.animation.curAnim != null && !boyfriend.animation.curAnim.name.startsWith('sing') && !boyfriend.stunned && !boyfriend.danceLockout)
+		if (curBeat % boyfriend.danceEveryNumBeats == 0 && boyfriend.animation.curAnim != null && !boyfriend.animation.curAnim.name.startsWith('sing') && !boyfriend.stunned && boyfriend.canAutoAnim)
 		{
 			boyfriend.dance();
 		}
 
-		if (curBeat % dad.danceEveryNumBeats == 0 && dad.animation.curAnim != null && !dad.animation.curAnim.name.startsWith('sing') && !dad.stunned && !dad.danceLockout)
+		if (curBeat % dad.danceEveryNumBeats == 0 && dad.animation.curAnim != null && !dad.animation.curAnim.name.startsWith('sing') && !dad.stunned && dad.canAutoAnim)
 		{
 			dad.dance();
 		}

@@ -48,6 +48,103 @@ class Character extends FlxSprite
 	public var knifeRaised:Bool = false;
 	public var finishedLowering:Bool = false;	
 	public var danceLockout:Bool = false;
+    public var canAutoAnim(get, never):Bool;
+    var actionAnimation:String;
+    var actionBounded:Bool = false;
+    var actionInTail:Bool = false;
+    var actionHoldRemaining:Float = 0;
+    var actionRetainFinal:Bool = false;
+
+    function get_canAutoAnim():Bool {
+        if (danceLockout) return false;
+        var current = animation.curAnim;
+        if (actionAnimation == null || current == null || current.name != actionAnimation) return true;
+        if (actionBounded) return false;
+        return current.finished && !current.looped && animation.getByName(current.name + "-loop") == null;
+    }
+
+    /** Explicit actions can interrupt other actions, but idle/ordinary sing
+        waits until they finish. Looping actions require an explicit release. */
+    public function playAction(name:String, force:Bool = true):Bool {
+        if (name == null || animation.getByName(name) == null) return false;
+        playAnim(name, force);
+        actionAnimation = name;
+        holdTimer = 0;
+        return true;
+    }
+
+    /** A combat-style one-shot may have a separate -hold or -loop pose.
+        Play the introductory animation fully; bound looping/tail poses so
+        a character can always return to automatic animation. */
+    public function playBoundedAction(name:String, holdSeconds:Float = 0.3, retainFinal:Bool = false):Bool {
+        if (!playAction(name)) return false;
+        actionBounded = true;
+        actionInTail = false;
+        actionHoldRemaining = Math.isFinite(holdSeconds) ? Math.max(0, holdSeconds) : 0.3;
+        actionRetainFinal = retainFinal;
+        return true;
+    }
+
+    public function releaseAction():Void {
+        actionAnimation = null;
+        actionBounded = false;
+        actionInTail = false;
+        actionHoldRemaining = 0;
+        actionRetainFinal = false;
+    }
+
+    public function isHoldingFinalPose():Bool {
+        return actionBounded && actionRetainFinal && animation.curAnim != null
+            && animation.curAnim.name == actionAnimation;
+    }
+
+    /** Ending a temporary action is not a beat-driven dance. A chart may
+        disable bops (skipDance) while still allowing explicit recovery. */
+    function finishBoundedAction():Void {
+        releaseAction();
+        if (debugMode || stunned || danceLockout) return;
+        if (animation.getByName("idle") != null) {
+            playAnim("idle", true);
+        } else if (animation.getByName("danceLeft") != null) {
+            playAnim("danceLeft", true);
+        }
+        holdTimer = 0;
+    }
+
+    function advanceBoundedAction(elapsed:Float):Bool {
+        if (!actionBounded) return false;
+        var current = animation.curAnim;
+        if (current == null || current.name != actionAnimation) {
+            releaseAction();
+            return false;
+        }
+        // A looped intro or any tail has a finite hold budget. A non-looped
+        // tail may finish sooner; honor the character's existing loop flag.
+        if (current.looped || actionInTail) {
+            // A finale is allowed to keep its authored loop or last frame.
+            if (actionRetainFinal) return true;
+            actionHoldRemaining -= Math.max(0, elapsed);
+            if (actionHoldRemaining <= 0 || (!current.looped && current.finished))
+                finishBoundedAction();
+            return true;
+        }
+        if (!current.finished) return true;
+        var next = current.name + "-hold";
+        if (animation.getByName(next) == null) next = current.name + "-loop";
+        if ((!actionRetainFinal && actionHoldRemaining <= 0) || animation.getByName(next) == null) {
+            if (!actionRetainFinal) finishBoundedAction();
+            return true;
+        }
+        var budget = actionHoldRemaining;
+        var retainFinal = actionRetainFinal;
+        playAnim(next, true);
+        actionAnimation = next;
+        actionBounded = true;
+        actionInTail = true;
+        actionHoldRemaining = budget;
+        actionRetainFinal = retainFinal;
+        return true;
+    }
 	public var blinkTime:Float = 0;
 
 	public var BLINK_MIN:Float = 1;
@@ -205,7 +302,7 @@ class Character extends FlxSprite
         if (adobeAtlas != null) {
             var slots = adobeAtlas.animationFrames(a.name, a.indices);
             if (slots.length == 0) {
-                Logger.log("Character " + curCharacter + ": unknown atlas label/symbol or invalid indices: " + a.name);
+                Logger.warn("Character " + curCharacter + ": animation " + a.anim + " has unknown atlas label/symbol or invalid indices: " + a.name);
                 return;
             }
             animation.add(a.anim, slots, a.fps, a.loop);
@@ -223,6 +320,37 @@ class Character extends FlxSprite
         for (frame in frames.frames)
             if (frame.name != null && frame.name.startsWith(name)) count++;
         return count;
+    }
+
+    public function cameraPoseBounds(out:FlxRect):Void {
+        if (adobeAtlas != null) {
+            var idle = animation.getByName("idle");
+            var current = animation.curAnim;
+            var slot = idle != null && idle.frames.length > 0 ? idle.frames[0]
+                : current != null && current.frames.length > 0 ? current.frames[current.curFrame] : 0;
+            if (adobeAtlas.poseWorldBounds(this,slot,out)) return;
+        }
+        // Ordinary Sparrow sprites can have a large virtual canvas and
+        // animation offsets. Measure the drawn rectangle, not the hitbox.
+        if (frame != null && frame.sourceSize.x > 0 && frame.sourceSize.y > 0 && angle == 0) {
+            var trimX = frame.offset.x;
+            var trimY = frame.offset.y;
+            var trimW = frame.frame.width;
+            var trimH = frame.frame.height;
+            if (trimX < 0 || trimY < 0 || trimX + trimW > frame.sourceSize.x
+                || trimY + trimH > frame.sourceSize.y) {
+                trimX = trimY = 0;
+                trimW = frame.sourceSize.x;
+                trimH = frame.sourceSize.y;
+            }
+            if (flipX) trimX = frame.sourceSize.x - trimX - trimW;
+            if (flipY) trimY = frame.sourceSize.y - trimY - trimH;
+            var drawX = x - offset.x + origin.x + (trimX - origin.x) * scale.x;
+            var drawY = y - offset.y + origin.y + (trimY - origin.y) * scale.y;
+            out.set(drawX,drawY,Math.max(1,trimW * scale.x),Math.max(1,trimH * scale.y));
+            return;
+        }
+        out.set(x,y,Math.max(1,width),Math.max(1,height));
     }
 
     override public function draw():Void {
@@ -338,11 +466,12 @@ class Character extends FlxSprite
 	{
 		if(!debugMode && animation.curAnim != null)
 		{
+            var handledBoundedAction = advanceBoundedAction(elapsed);
             // The common base advances the timer exactly once for every character.
             // Opponents dance autonomously; player idle is controlled by PlayState/input,
             // regardless of the character's id or whether the name begins with "bf".
             holdTimer = SingAnimationTiming.advance(holdTimer, elapsed, animation.curAnim.name);
-            if (!isPlayer && !danceLockout && !skipDance
+            if (!isPlayer && canAutoAnim && !skipDance
                 && SingAnimationTiming.canReturnToIdle(animation.curAnim.name, holdTimer,
                     Conductor.stepCrochet, singDuration, false, true)) {
                 dance();
@@ -382,9 +511,12 @@ class Character extends FlxSprite
 						playAnim('danceRight');
 			}
 
-			if (animation.curAnim.finished && animation.getByName(animation.curAnim.name + '-loop') != null)
+			if (!handledBoundedAction && animation.curAnim.finished
+                && animation.getByName(animation.curAnim.name + '-loop') != null)
 			{
-				playAnim(animation.curAnim.name + '-loop');
+                var next = animation.curAnim.name + "-loop";
+                if (actionAnimation == animation.curAnim.name) playAction(next);
+                else playAnim(next);
 			}
 		}
 
@@ -398,7 +530,7 @@ class Character extends FlxSprite
 	 */
 	public function dance()
 	{
-		if (!debugMode && !skipDance && !danceLockout)
+		if (!debugMode && !skipDance && canAutoAnim)
 		{
 			if (danceIdle)
 			{
@@ -466,6 +598,7 @@ class Character extends FlxSprite
 	public function playAnim(AnimName:String, Force:Bool = false, Reversed:Bool = false, Frame:Int = 0):Void
 	{
         if (adobeAtlas != null && animation.getByName(AnimName) == null) return;
+        releaseAction();
 		animation.play(AnimName, Force, Reversed, Frame);
 
 		var daOffset = animOffsets.get(AnimName);

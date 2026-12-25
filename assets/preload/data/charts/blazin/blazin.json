@@ -804,6 +804,68 @@
 			}
 			],
 		"bpm": 180,
-		"song": "Blazin"
+		"song": "Blazin",
+		"events": [
+          {
+            "strumtime": 0,
+            "event": "set dance frequency",
+            "variable1": "bf",
+            "variable2": "0"
+          },
+          {
+            "strumtime": 0,
+            "event": "set dance frequency",
+            "variable1": "dad",
+            "variable2": "0"
+          },
+          {
+            "strumtime": 35333.3333333333,
+            "event": "lightning enabled",
+            "variable1": "off",
+            "variable2": ""
+          },
+          {
+            "strumtime": 37333.3333333333,
+            "event": "lightning strike",
+            "variable1": "",
+            "variable2": ""
+          },
+          {
+            "strumtime": 37333.3333333333,
+            "event": "rain speed",
+            "variable1": "0.07",
+            "variable2": "2.5;quadOut"
+          },
+          {
+            "strumtime": 42500,
+            "event": "rain speed",
+            "variable1": "1",
+            "variable2": "1b;quadIn"
+          },
+          {
+            "strumtime": 42666.6666666667,
+            "event": "lightning enabled",
+            "variable1": "on",
+            "variable2": ""
+          },
+          {
+            "strumtime": 115333.333333333,
+            "event": "lightning enabled",
+            "variable1": "off",
+            "variable2": ""
+          },
+          {
+            "strumtime": 117333.333333333,
+            "event": "lightning strike",
+            "variable1": "",
+            "variable2": ""
+          },
+          {
+            "strumtime": 117333.333333333,
+            "event": "rain speed",
+            "variable1": "0.07",
+            "variable2": "2.5;quadOut"
+          }
+        ]
 	}
 }
