@@ -12,6 +12,7 @@ import game.CameraMotion;
 import game.GhostTapInput;
 import game.NoteBehaviorRegistry;
 import game.NativeNoteActions;
+import game.TiledSkyBackdrop;
 import system.EventDuration;
 import system.CutsceneSession;
 import system.Section.SwagSection;
@@ -970,30 +971,27 @@ class PlayState extends MusicBeatState
 				    defaultCamZoom = 0.75;
 				    curStage = 'phillyBlazin';
 
-		            // Legacy flixel-addons: ScrollX, ScrollY, RepeatX, RepeatY.
-		            // Repeat on both axes to cover the viewport at every camera zoom.
-		            // Only velocity.x moves, so the sky still scrolls horizontally.
-		            var scrollingSky = new FlxBackdrop(Paths.image("phillyBlazin/skyBlur", "weekend1"), 0, 0, true, true);
-		            scrollingSky.setPosition(650, -400);
-		            scrollingSky.scrollFactor.set(0.1, 0.1);
-		            scrollingSky.scale.set(0.65, 0.65);
-		            scrollingSky.updateHitbox();
-		            scrollingSky.velocity.x = -22;
-		            scrollingSky.antialiasing = true;
-		            add(scrollingSky);
+                    // Tile coverage is calculated from scaled pixels and the
+                    // current camera viewport instead of legacy FlxBackdrop's grid.
+                    var skyGraphic = Paths.image("phillyBlazin/skyBlur", "weekend1");
+                    var scrollingSky = new TiledSkyBackdrop(skyGraphic, camGame);
+                    scrollingSky.setPosition(650, -400);
+                    scrollingSky.scrollFactor.set(0.1, 0.1);
+                    scrollingSky.scale.set(0.65, 0.65);
+                    scrollingSky.updateHitbox();
+                    scrollingSky.velocity.x = -22;
+                    scrollingSky.antialiasing = true;
+                    add(scrollingSky);
 
-		            scrollingSkyAdd = new FlxBackdrop(Paths.image("phillyBlazin/skyBlur", "weekend1"), 0, 0, true, true);
-		            // Keep the overlay's transform tied to the base layer so
-                        // editing one sky cannot misalign the other.
-                        scrollingSkyAdd.setPosition(scrollingSky.x, scrollingSky.y);
-                        scrollingSkyAdd.scrollFactor.set(scrollingSky.scrollFactor.x, scrollingSky.scrollFactor.y);
-                        scrollingSkyAdd.scale.set(scrollingSky.scale.x, scrollingSky.scale.y);
-		            scrollingSkyAdd.updateHitbox();
-		            scrollingSkyAdd.velocity.x = scrollingSky.velocity.x;
-		            scrollingSkyAdd.antialiasing = true;
-		            scrollingSkyAdd.blend = BlendMode.ADD;
-		            scrollingSkyAdd.visible = false;
-		            add(scrollingSkyAdd);
+                    scrollingSkyAdd = new TiledSkyBackdrop(skyGraphic, camGame, scrollingSky);
+                    scrollingSkyAdd.setPosition(scrollingSky.x, scrollingSky.y);
+                    scrollingSkyAdd.scrollFactor.set(scrollingSky.scrollFactor.x, scrollingSky.scrollFactor.y);
+                    scrollingSkyAdd.scale.set(scrollingSky.scale.x, scrollingSky.scale.y);
+                    scrollingSkyAdd.updateHitbox();
+                    scrollingSkyAdd.antialiasing = true;
+                    scrollingSkyAdd.blend = BlendMode.ADD;
+                    scrollingSkyAdd.visible = false;
+                    add(scrollingSkyAdd);
 
 		            lightning = new FlxSprite(50, -300);
 		            lightning.frames = Paths.getSparrowAtlas("phillyBlazin/lightning", "weekend1");
