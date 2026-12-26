@@ -975,13 +975,12 @@ class PlayState extends MusicBeatState
                     // current camera viewport instead of legacy FlxBackdrop's grid.
                     var skyGraphic = Paths.image("phillyBlazin/skyBlur", "weekend1");
                     var scrollingSky = new TiledSkyBackdrop(skyGraphic, camGame);
-                    scrollingSky.setPosition(650, -400);
+                    scrollingSky.setPosition(650, -50);
                     scrollingSky.scrollFactor.set(0.1, 0.1);
                     scrollingSky.scale.set(0.65, 0.65);
                     scrollingSky.updateHitbox();
                     scrollingSky.velocity.x = -22;
                     scrollingSky.antialiasing = true;
-					scrollingSky.color = 0xFFCFCFCF;
                     add(scrollingSky);
 
                     scrollingSkyAdd = new TiledSkyBackdrop(skyGraphic, camGame, scrollingSky);
