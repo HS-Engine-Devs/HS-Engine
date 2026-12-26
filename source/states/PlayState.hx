@@ -9,7 +9,6 @@ import game.StrumVisuals;
 import game.SustainMath;
 import game.SingAnimationTiming;
 import game.CameraMotion;
-import game.ArenaLayout;
 import game.GhostTapInput;
 import game.NoteBehaviorRegistry;
 import game.NativeNoteActions;
@@ -212,11 +211,6 @@ class PlayState extends MusicBeatState
 	private static var prevCamFollowPos:FlxObject;
 
     public var isCameraOnForcedPos:Bool = false;
-    var arenaFrameReady:Bool = false;
-    var arenaCameraX:Float = 0;
-    var arenaCameraY:Float = 0;
-    var arenaCenteredStrums:Bool = false;
-    var arenaLayout:ArenaLayout = new ArenaLayout();
 
 	public var strumLineNotes:FlxTypedGroup<FlxSprite>;
 	public var playerStrums:FlxTypedGroup<FlxSprite>;
@@ -979,7 +973,7 @@ class PlayState extends MusicBeatState
 		            // Repeat on both axes to cover the viewport at every camera zoom.
 		            // Only velocity.x moves, so the sky still scrolls horizontally.
 		            var scrollingSky = new FlxBackdrop(Paths.image("phillyBlazin/skyBlur", "weekend1"), 0, 0, true, true);
-		            scrollingSky.setPosition(-600, -175);
+		            scrollingSky.setPosition(1000, -175);
 		            scrollingSky.scrollFactor.set();
 		            scrollingSky.scale.set(1.75, 1.75);
 		            scrollingSky.updateHitbox();
@@ -1033,14 +1027,6 @@ class PlayState extends MusicBeatState
 		            additionalLighten.screenCenter();
 		            additionalLighten.visible = false;
 		            add(additionalLighten);
-
-                        // One diagnostic snapshot: useful for identifying a
-                        // layer transform independently of camera placement.
-                        logArenaSprite("sky",scrollingSky);
-                        logArenaSprite("skyAdditive",scrollingSkyAdd);
-                        logArenaSprite("lightning",lightning);
-                        logArenaSprite("street",streetBlur);
-                        logArenaSprite("streetMultiply",streetBlurMultiply);
 		          default:
 		          {
 		                  defaultCamZoom = 0.9;
@@ -1120,6 +1106,9 @@ class PlayState extends MusicBeatState
 
 		abot = new ABot(1100, 740);
 		abot.lookLeft();
+
+		if (SONG.song.toLowerCase() == 'blazin')
+			abot.setPosition(1100, 1150);
 
 		if (gfVersion == 'nene')
 			add(abot);
@@ -1270,8 +1259,13 @@ class PlayState extends MusicBeatState
 				gf.x = 1453 - 203;
 				gf.y = 430;
 			case "phillyBlazin":
-                boyfriend.setPosition(1372 + boyfriend.characterOffset[0], 411 + boyfriend.characterOffset[1]);
-                dad.setPosition(730 + dad.characterOffset[0], 377 + dad.characterOffset[1]);
+                boyfriend.setPosition(900 + boyfriend.characterOffset[0], 800 + boyfriend.characterOffset[1]);
+                gf.setPosition(1453 - 453 + gf.characterOffset[0], 600 + gf.characterOffset[1]);
+                dad.setPosition(300 + dad.characterOffset[0], 800 + dad.characterOffset[1]);
+
+                // Initial camera position uses the opponent's authored camera offset.
+                camPos.set(dad.getGraphicMidpoint().x + 150 + 50 - 150,
+                    dad.getGraphicMidpoint().y - 100 - 455 + 100);
 		}
 
 		// JSON positions are authoritative even when a chart reuses a stock song name.
@@ -1287,7 +1281,6 @@ class PlayState extends MusicBeatState
         dad.cameras = [camGame];
         gf.cameras = [camGame];
         if (abot != null) abot.cameras = [camGame];
-        if (curStage == "phillyBlazin" && !customStageLoaded) prepareArenaFraming();
 
 		gfGroup = new FlxTypedGroup<Character>();
 		boyfriendGroup = new FlxTypedGroup<Boyfriend>();
@@ -1380,7 +1373,7 @@ class PlayState extends MusicBeatState
 
             // The stock arena places the spectator in the same world space
             // as its stage objects. Custom stages keep their own parallax.
-            if (!arenaFrameReady) gf.scrollFactor.set(0.7, 0.7);
+            gf.scrollFactor.set(0.7, 0.7);
 		    gf.color = 0xFF888888;
             if (abot != null && gfVersion == "nene") abot.lightingSource = gf;
 		}
@@ -1444,11 +1437,6 @@ class PlayState extends MusicBeatState
 		camFollowPos = new FlxObject(0, 0, 1, 1);
 
 		snapCamFollowToPos(camPos.x, camPos.y);
-        if (arenaFrameReady) {
-            // Do not inherit the previous song's single-character close-up.
-            prevCamFollow = null;
-            prevCamFollowPos = null;
-        }
 		if (prevCamFollow != null)
 		{
 			camFollow = prevCamFollow;
@@ -2864,7 +2852,7 @@ class PlayState extends MusicBeatState
 			var targetAlpha:Float = 1;
 			if (player < 1)
 			{
-				if (Config.middleScroll || arenaCenteredStrums) targetAlpha = 0;
+				if (Config.middleScroll) targetAlpha = 0;
 			}
 
 			if (!isStoryMode && !skipArrowStartTween)
@@ -2891,13 +2879,6 @@ class PlayState extends MusicBeatState
 			babyArrow.animation.play('static');
 			babyArrow.x += 50;
 			babyArrow.x += ((FlxG.width / 2) * player);
-            if (arenaCenteredStrums) {
-                // Both sides use one central lane set; opponent notes still
-                // dispatch normally but their receptors and notes are hidden.
-                babyArrow.x = (FlxG.width - Note.swagWidth * 4) * 0.5 + i * Note.swagWidth
-                    + (Note.swagWidth - babyArrow.width) * 0.5;
-                if (player == 0) babyArrow.visible = false;
-            }
 
 			playerStrums.forEach(function(spr:FlxSprite)
 			{
@@ -3787,136 +3768,6 @@ class PlayState extends MusicBeatState
 		#end
 	}
 
-    /** Log world coordinates and transforms once, without per-frame overhead.
-        An Adobe character's logical hitbox may differ from its visible pose. */
-    function logArenaSprite(name:String,sprite:FlxSprite):Void {
-        if (sprite == null) return;
-        Logger.info("Arena sprite " + name + " / pos=[" + sprite.x + "," + sprite.y
-            + "] / scale=[" + sprite.scale.x + "," + sprite.scale.y
-            + "] / scroll=[" + sprite.scrollFactor.x + "," + sprite.scrollFactor.y
-            + "] / hitbox=[" + sprite.width + "," + sprite.height
-            + "] / visible=" + sprite.visible);
-    }
-
-    function logArenaPose(name:String,bounds:FlxRect):Void {
-        Logger.info("Arena artwork " + name + " / rect=[" + bounds.x + "," + bounds.y
-            + "," + bounds.width + "," + bounds.height + "]");
-    }
-
-    /** Stable two-character framing; compute from the idle artwork instead
-        of per-frame changes to an atlas's full logical canvas. */
-    function prepareArenaFraming():Void {
-        var left = FlxRect.get();
-        var right = FlxRect.get();
-        var spectator = FlxRect.get();
-        dad.cameraPoseBounds(left);
-        boyfriend.cameraPoseBounds(right);
-        // Keep the stage's common center, but compact excessive empty space
-        // between the actual idle artwork of the two fighters.
-        var inset = arenaLayout.autoCompact
-            ? CameraMotion.pairInset(left.x + left.width,right.x,left.width,right.width,arenaLayout.gapRatio) : 0;
-        // Idle-pose bottom edges share a floor even if one atlas has a
-        // different registration point or logical canvas.
-        var floor = (left.y + left.height + right.y + right.height) * 0.5;
-        var leftDX = inset;
-        var rightDX = -inset;
-        var leftDY = arenaLayout.alignFeet ? floor-(left.y+left.height) : 0;
-        var rightDY = arenaLayout.alignFeet ? floor-(right.y+right.height) : 0;
-        // An explicitly authored artwork anchor takes precedence over auto
-        // compaction and floor alignment; offsets remain small corrections.
-        if (arenaLayout.opponentAnchor != null) {
-            var move = CameraMotion.anchorDelta(left.x,left.y,left.width,left.height,
-                arenaLayout.opponentAnchor[0],arenaLayout.opponentAnchor[1]);
-            leftDX = move.x;
-            leftDY = move.y;
-        }
-        if (arenaLayout.playerAnchor != null) {
-            var move = CameraMotion.anchorDelta(right.x,right.y,right.width,right.height,
-                arenaLayout.playerAnchor[0],arenaLayout.playerAnchor[1]);
-            rightDX = move.x;
-            rightDY = move.y;
-        }
-        dad.x += leftDX + arenaLayout.opponentOffset[0];
-        dad.y += leftDY + arenaLayout.opponentOffset[1];
-        boyfriend.x += rightDX + arenaLayout.playerOffset[0];
-        boyfriend.y += rightDY + arenaLayout.playerOffset[1];
-        dad.cameraPoseBounds(left);
-        boyfriend.cameraPoseBounds(right);
-        var minX = Math.min(left.x, right.x);
-        var maxX = Math.max(left.x + left.width, right.x + right.width);
-        var minY = Math.min(left.y, right.y);
-        var maxY = Math.max(left.y + left.height, right.y + right.height);
-        var middle = (minX + maxX) * 0.5;
-        var fighterHeight = Math.max(left.height,right.height);
-
-        if (gf != null && gf.visible) {
-            gf.scrollFactor.set(1,1);
-            gf.cameraPoseBounds(spectator);
-            var seatX = arenaLayout.spectatorAnchor != null ? arenaLayout.spectatorAnchor[0] : middle;
-            var seatBottom = arenaLayout.spectatorAnchor != null ? arenaLayout.spectatorAnchor[1]
-                : minY + fighterHeight * 0.78;
-            var move = CameraMotion.anchorDelta(spectator.x,spectator.y,spectator.width,spectator.height,seatX,seatBottom);
-            gf.x += move.x + arenaLayout.spectatorOffset[0];
-            gf.y += move.y + arenaLayout.spectatorOffset[1];
-            gf.cameraPoseBounds(spectator);
-            minX = Math.min(minX,spectator.x);
-            maxX = Math.max(maxX,spectator.x+spectator.width);
-            minY = Math.min(minY,spectator.y);
-            maxY = Math.max(maxY,spectator.y+spectator.height);
-            if (abot != null && gfVersion == "nene") {
-                abot.scrollFactor.set(1,1);
-                // The Adobe cabinet's outer width is not stable until it
-                // has been drawn. The static stereo background is a reliable
-                // horizontal anchor; seat its top under the actual GF pose.
-                var seatY = spectator.y + spectator.height * 0.96;
-                var cabinetTop = abot.bg.y;
-                abot.setPosition(abot.x + spectator.x + spectator.width * 0.5
-                    - (abot.bg.x + abot.bg.width * 0.5) + arenaLayout.propOffset[0],
-                    abot.y + seatY - cabinetTop + arenaLayout.propOffset[1]);
-            }
-        }
-
-        // Reserve headroom for receptors, footer HUD and action animations.
-        var fit = CameraMotion.fit(minX,minY,maxX,maxY,FlxG.width,FlxG.height,defaultCamZoom,arenaLayout.rightBias);
-        arenaCameraX = (arenaLayout.cameraAnchor != null ? arenaLayout.cameraAnchor[0] : fit.x)
-            + arenaLayout.cameraOffset[0];
-        arenaCameraY = (arenaLayout.cameraAnchor != null ? arenaLayout.cameraAnchor[1] : fit.y)
-            + arenaLayout.cameraOffset[1];
-        defaultCamZoom = arenaLayout.cameraZoom > 0 ? arenaLayout.cameraZoom : fit.zoom;
-        if (additionalLighten != null) {
-            additionalLighten.scale.set(FlxG.width / defaultCamZoom,FlxG.height / defaultCamZoom);
-            additionalLighten.updateHitbox();
-            additionalLighten.screenCenter();
-        }
-        camPos.set(arenaCameraX,arenaCameraY);
-        arenaFrameReady = true;
-        arenaCenteredStrums = true;
-        Logger.info("Arena camera: " + arenaCameraX + ", " + arenaCameraY
-            + " / zoom=" + defaultCamZoom + " / spectator=" + (gf != null ? gf.curCharacter : "none"));
-        Logger.info("Arena anchors / dad=[" + (left.x+left.width*0.5) + "," + (left.y+left.height)
-            + "] / bf=[" + (right.x+right.width*0.5) + "," + (right.y+right.height)
-            + "]" + (gf != null && gf.visible ? " / gf=[" + (spectator.x+spectator.width*0.5)
-            + "," + (spectator.y+spectator.height) + "]" : ""));
-        logArenaSprite("additionalLighten",additionalLighten);
-        logArenaSprite("opponent",dad);
-        logArenaPose("opponent",left);
-        logArenaSprite("player",boyfriend);
-        logArenaPose("player",right);
-        if (gf != null && gf.visible) {
-            logArenaSprite("spectator",gf);
-            logArenaPose("spectator",spectator);
-            if (abot != null && gfVersion == "nene") {
-                logArenaSprite("A-Bot",abot);
-                logArenaSprite("A-Bot cabinet",abot.system);
-                logArenaSprite("A-Bot panel",abot.bg);
-                logArenaSprite("A-Bot eye back",abot.eyeBack);
-                logArenaSprite("A-Bot eyes",abot.eyes);
-                logArenaSprite("A-Bot visualizer",abot.visualizer);
-            }
-        }
-        left.put(); right.put(); spectator.put();
-    }
-
     /** Return control to the chart, or follow a chosen character until changed. */
     public function setCameraFocus(target:String):Void {
         if (target == null) return;
@@ -3970,20 +3821,21 @@ class PlayState extends MusicBeatState
                 case "limo": x = midX - 300;
                 case "mall": y = midY - 200;
                 case "school", "schoolEvil": x = midX - 300; y = midY - 250;
+                case "phillyBlazin": // camera_boyfriend: [0, 0]
             }
         } else if (focus == dad) {
             switch (dad.curCharacter) {
                 case "mom": y = midY;
                 case "senpai", "senpai-angry": x = midX - 100; y = midY - 430;
             }
+            if (curStage == "phillyBlazin") { // camera_opponent: [50, -455]
+                x += 50;
+                y -= 455;
+            }
         }
         if (focus.cameraOffset != null && focus.cameraOffset.length >= 2) {
             x += focus.cameraOffset[0];
             y += focus.cameraOffset[1];
-        }
-        if (arenaFrameReady && cameraFocusMode == "auto") {
-            x = arenaCameraX;
-            y = arenaCameraY;
         }
         var changed = focus != cameraFocusedCharacter;
         if (changed) camFollow.set(x, y);
@@ -4678,34 +4530,35 @@ class PlayState extends MusicBeatState
         playMissAnimation(lane);
     }
 
-	public var resetGoodNoteHitHealth = false;
-
-	function goodNoteHit(note:Note):Void
+	/** Plays the player's Weekend 1 gun actions through Character.playAction().
+	    Gun actions lock normal dancing until the action has finished. */
+	function playPlayerGunAnimation(action:String):Bool
 	{
-		if (!note.wasGoodHit)
+		if (boyfriend == null || action == null) return false;
+
+		// playAction handles action priority/locking; don't run the gun effects
+		// if this character does not have the requested action available.
+		if (!boyfriend.playAction(action)) return false;
+
+		boyfriend.danceLockout = true;
+		boyfriend.holdTimer = 0;
+
+		switch (action)
 		{
-			#if sys
-			callOnScripts("goodNoteHit", [note]);
-			#end
-
-            if (note.noteType == "weekend-1-cockgun") {
-				boyfriend.danceLockout = true;
-				boyfriend.playAction("cock", true);
+			case "cock":
 				FlxG.sound.play(Paths.sound("Gun_Prep", "weekend1"));
-                createCharacterGlow();
+				createCharacterGlow();
 				createBullet();
-			} else if (note.noteType == "weekend-1-firegun") {
-				boyfriend.danceLockout = true;
-				boyfriend.playAction("shoot", true);
+			case "shoot":
 				finishedShooting = false;
-
 				Logger.log("SHOOT ACTION STARTED");
 
-				if (boyfriend.animation.curAnim != null && boyfriend.animation.curAnim.name == "shoot")
+				var currentAnim = boyfriend.animation.curAnim;
+				if (currentAnim != null && currentAnim.name == "shoot")
 				{
-					boyfriend.animation.finishCallback = function(name)
+					boyfriend.animation.finishCallback = function(name:String)
 					{
-						if (!finishedShooting && name == "shoot")
+						if (!finishedShooting)
 						{
 							Logger.log("SHOOT ACTION FINISHED");
 							finishedShooting = true;
@@ -4719,18 +4572,35 @@ class PlayState extends MusicBeatState
 				stageDarken();
 				canShot();
 
-				// FlxTween.tween(camFollowPos, {
-				// 	x: boyfriend.getMidpoint().x - 100 + boyfriend.cameraOffset[0],
-				// 	y: boyfriend.getMidpoint().y - 100 + boyfriend.cameraOffset[1]
-				// }, 1.9);
-
-				FlxTween.tween(this, {defaultCamZoom: 0.85}, (Conductor.crochet/1000) * 2, {
+				FlxTween.tween(this, {defaultCamZoom: 0.85}, (Conductor.crochet / 1000) * 2, {
 					ease: FlxEase.expoOut,
 					onComplete: function(tween:FlxTween) {
-                        defaultCamZoom = 0.75;
+						defaultCamZoom = 0.75;
 					}
 				});
-			}
+			default:
+				boyfriend.danceLockout = false;
+				return false;
+		}
+
+		return true;
+	}
+
+	public var resetGoodNoteHitHealth = false;
+
+	function goodNoteHit(note:Note):Void
+	{
+		if (!note.wasGoodHit)
+		{
+			#if sys
+			callOnScripts("goodNoteHit", [note]);
+			#end
+
+            if (note.noteType == "weekend-1-cockgun") {
+                playPlayerGunAnimation("cock");
+            } else if (note.noteType == "weekend-1-firegun") {
+                playPlayerGunAnimation("shoot");
+            }
 
 			if(note.ignoreNote) return;
 
@@ -5390,8 +5260,7 @@ class PlayState extends MusicBeatState
         }
 
         // Do not replace the input's immediate miss pose with a late chart miss.
-        var retainFinal = arenaFrameReady && arenaLayout.holdFinalAction
-            && ArenaLayout.isFinalHead(note.strumTime,combatLastHeadTime,note.isSustainNote);
+        var retainFinal = CoolUtil.isFinalHead(note.strumTime,combatLastHeadTime,note.isSustainNote);
         var skipActor = phase == "miss" && missPressThisFrame && !retainFinal;
         var animated = !skipActor && playCombatPose(actor, actorPose, actorFallback, retainFinal);
         var reacted = playCombatPose(partner, partnerPose, partnerFallback, retainFinal);

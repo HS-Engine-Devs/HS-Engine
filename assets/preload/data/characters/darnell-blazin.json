@@ -190,12 +190,12 @@
     ],
     "antialiasing": true,
     "cameraOffset": [
-        0,
-        0
+        -150,
+        100
     ],
     "characterOffset": [
-        0,
-        0
+        650,
+        100
     ],
     "spritePath": "darnellBlazin",
     "atlasType": "adobe",

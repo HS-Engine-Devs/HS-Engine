@@ -223,12 +223,12 @@
     ],
     "antialiasing": true,
     "cameraOffset": [
-        0,
-        0
+        -550,
+        -530
     ],
     "characterOffset": [
-        0,
-        0
+        360,
+        180
     ],
     "spritePath": "picoBlazin",
     "atlasType": "adobe",

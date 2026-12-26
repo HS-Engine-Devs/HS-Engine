@@ -67,6 +67,11 @@ class CoolUtil
         return val != null ? val : def;
     }
 
+    public static function isFinalHead(time:Float,lastHeadTime:Float,isSustain:Bool):Bool {
+        return !isSustain && Math.isFinite(time) && Math.isFinite(lastHeadTime)
+            && lastHeadTime >= 0 && Math.abs(time-lastHeadTime) <= 0.001;
+    }
+
 	// thx maru
 	inline public static function formatClass(daClass:Dynamic, formatDir:Bool = true):String {
 		var className = Type.getClassName(Type.getClass(daClass));
