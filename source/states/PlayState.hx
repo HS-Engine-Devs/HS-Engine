@@ -973,7 +973,7 @@ class PlayState extends MusicBeatState
 		            // Repeat on both axes to cover the viewport at every camera zoom.
 		            // Only velocity.x moves, so the sky still scrolls horizontally.
 		            var scrollingSky = new FlxBackdrop(Paths.image("phillyBlazin/skyBlur", "weekend1"), 0, 0, true, true);
-		            scrollingSky.setPosition(1600, -175);
+		            scrollingSky.setPosition(1150, -175);
 		            scrollingSky.scrollFactor.set();
 		            scrollingSky.scale.set(1.75, 1.75);
 		            scrollingSky.updateHitbox();
@@ -1260,7 +1260,7 @@ class PlayState extends MusicBeatState
 				gf.y = 430;
 			case "phillyBlazin":
                 boyfriend.setPosition(900 + boyfriend.characterOffset[0], 800 + boyfriend.characterOffset[1]);
-                gf.setPosition(1453 - 453 + gf.characterOffset[0], 605 + gf.characterOffset[1]);
+                gf.setPosition(1453 - 453 + gf.characterOffset[0], 610 + gf.characterOffset[1]);
                 dad.setPosition(300 + dad.characterOffset[0], 800 + dad.characterOffset[1]);
 
                 // Initial camera position uses the opponent's authored camera offset.
@@ -1496,11 +1496,11 @@ class PlayState extends MusicBeatState
 		botplayTxt.scrollFactor.set();
 		botplayTxt.borderSize = 2;
 		botplayTxt.y = 90;
-		if (Config.middleScroll)
+		if (middleScrollEnabled())
 			botplayTxt.y = 15;
 		if (Config.downScroll)
 			botplayTxt.y = FlxG.height - 105;
-		if (Config.middleScroll) {
+		if (middleScrollEnabled()) {
 			if (Config.downScroll)
 			    botplayTxt.y = FlxG.height - 40;
 		}
@@ -2785,7 +2785,7 @@ class PlayState extends MusicBeatState
 					{
 						sustainNote.x += FlxG.width / 2; // general offset
 					}
-					else if(Config.middleScroll)
+					else if(middleScrollEnabled())
 					{
 						swagNote.x += 310;
 					}
@@ -2797,7 +2797,7 @@ class PlayState extends MusicBeatState
 				{
 					swagNote.x += FlxG.width / 2; // general offset
 				}
-				else if(Config.middleScroll)
+				else if(middleScrollEnabled())
 				{
 					swagNote.x += 310;
 				}
@@ -2832,9 +2832,15 @@ class PlayState extends MusicBeatState
 
 	public var skipArrowStartTween:Bool = false; 
 
+	private inline function middleScrollEnabled():Bool
+	{
+		// Force Middle Scroll on the Philly Blazin stage, while keeping the user's setting elsewhere.
+		return Config.middleScroll || curStage == "phillyBlazin";
+	}
+
 	private function generateStaticArrows(player:Int):Void
 	{
-		var strumLineX:Float = Config.middleScroll ? -278 : 48;
+		var strumLineX:Float = middleScrollEnabled() ? -278 : 48;
 		var strumLineY:Float = Config.downScroll ? (FlxG.height - 150) : 50;
 		for (i in 0...4)
 		{
@@ -2852,7 +2858,7 @@ class PlayState extends MusicBeatState
 			var targetAlpha:Float = 1;
 			if (player < 1)
 			{
-				if (Config.middleScroll) targetAlpha = 0;
+				if (middleScrollEnabled()) targetAlpha = 0;
 			}
 
 			if (!isStoryMode && !skipArrowStartTween)
@@ -2870,7 +2876,7 @@ class PlayState extends MusicBeatState
 			if (player == 1) {
 				playerStrums.add(babyArrow);
 			} else {
-				if(Config.middleScroll) {
+				if(middleScrollEnabled()) {
 					babyArrow.x += 310;
 				}
 				dadStrums.add(babyArrow);
@@ -3503,7 +3509,7 @@ class PlayState extends MusicBeatState
 				}
 
 				var strum = daNote.mustPress ? playerStrums.members[daNote.noteData] : dadStrums.members[daNote.noteData];
-				if (Config.middleScroll)
+				if (middleScrollEnabled())
 				{
 					if (daNote.isSustainNote)
 					{
