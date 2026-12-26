@@ -15,16 +15,18 @@ class OptionValueAlphabet extends Alphabet
     var atlas:FlxAtlasFrames;
     var glyphFrames:Map<String, FlxFrame>;
     var maxWidth:Float;
+    var maxHeight:Float;
     public var contentWidth(default, null):Float = 0;
     public var contentHeight(default, null):Float = 0;
 
-    public static function buildGlyphMap(atlas:FlxAtlasFrames):Map<String, FlxFrame>
+    public static function buildGlyphMap(atlas:FlxAtlasFrames, bold:Bool = false):Map<String, FlxFrame>
     {
         var result:Map<String, FlxFrame> = new Map();
         var characters = AlphaCharacter.alphabet + AlphaCharacter.alphabet.toUpperCase()
             + AlphaCharacter.numbers + AlphaCharacter.symbols;
         for (char in characters.split("")) {
-            var prefix = AlphaCharacter.glyphPrefix(char);
+            var prefix = bold && AlphaCharacter.alphabet.indexOf(char.toLowerCase()) >= 0
+                ? char.toUpperCase() + " bold" : AlphaCharacter.glyphPrefix(char);
             var first:FlxFrame = null;
             for (frame in atlas.frames) {
                 if (frame.name == null || !frame.name.startsWith(prefix)) continue;
@@ -36,12 +38,13 @@ class OptionValueAlphabet extends Alphabet
     }
 
     public function new(atlas:FlxAtlasFrames, glyphFrames:Map<String, FlxFrame>,
-        value:String, reserve:Int, maxWidth:Float)
+        value:String, reserve:Int, maxWidth:Float, maxHeight:Float = 72)
     {
         super(0, 0, "", false, false);
         this.atlas = atlas;
         this.glyphFrames = glyphFrames;
         this.maxWidth = maxWidth;
+        this.maxHeight = Math.max(1, maxHeight);
         for (i in 0...reserve) addSlot();
         changeText(value);
     }
@@ -81,7 +84,7 @@ class OptionValueAlphabet extends Alphabet
         // Grow only if an unusually long custom value exceeds the reserved slots.
         while (lettersArray.length < needed) addSlot();
         var fit = rawWidth > 0 ? Math.min(1, maxWidth / rawWidth) : 1;
-        if (rawHeight > 72) fit = Math.min(fit, 72 / rawHeight);
+        if (rawHeight > maxHeight) fit = Math.min(fit, maxHeight / rawHeight);
         contentWidth = rawWidth * fit;
         contentHeight = rawHeight * fit;
 
