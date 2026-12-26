@@ -973,11 +973,11 @@ class PlayState extends MusicBeatState
 		            // Repeat on both axes to cover the viewport at every camera zoom.
 		            // Only velocity.x moves, so the sky still scrolls horizontally.
 		            var scrollingSky = new FlxBackdrop(Paths.image("phillyBlazin/skyBlur", "weekend1"), 0, 0, true, true);
-		            scrollingSky.setPosition(1150, -175);
-		            scrollingSky.scrollFactor.set();
-		            scrollingSky.scale.set(1.75, 1.75);
+		            scrollingSky.setPosition(-650, -375);
+		            scrollingSky.scrollFactor.set(0.1, 0.1);
+		            scrollingSky.scale.set(0.65, 0.65);
 		            scrollingSky.updateHitbox();
-		            scrollingSky.velocity.x = -35;
+		            scrollingSky.velocity.x = -22;
 		            scrollingSky.antialiasing = true;
 		            add(scrollingSky);
 

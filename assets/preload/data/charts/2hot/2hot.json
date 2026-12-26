@@ -6127,6 +6127,680 @@
 				"mustHitSection": true
 			}
 		],
+		"events": [
+            {
+              "strumtime": 55384.6153846154,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 55714.2857142857,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 56043.956043956,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 56373.6263736263,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 56703.2967032967,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 57032.967032967,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 57362.6373626373,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 57692.3076923077,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 58021.978021978,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 58351.6483516483,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 58681.3186813186,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 59010.989010989,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 59340.6593406593,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 59670.3296703296,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 60000,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 60329.6703296703,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 60659.3406593406,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 60989.0109890109,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 61318.6813186813,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 61648.3516483516,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 61978.0219780219,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 62307.6923076923,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 62637.3626373626,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 62967.0329670329,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 63296.7032967033,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 63626.3736263736,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 63956.0439560439,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 64285.7142857142,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 64615.3846153846,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 64945.0549450549,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 65274.7252747252,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 65604.3956043956,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 66593.4065934065,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 67912.0879120879,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 69230.7692307692,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 70549.4505494505,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 71868.1318681318,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 73186.8131868132,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 74505.4945054945,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 75824.1758241758,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 76483.5164835165,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 76813.1868131868,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 77142.8571428571,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 77472.5274725275,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 77802.1978021978,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 78131.8681318681,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 78461.5384615385,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 78791.2087912088,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 79120.8791208791,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 79450.5494505495,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 79780.2197802198,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 80109.8901098901,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 80439.5604395604,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 80769.2307692308,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 81098.9010989011,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 81428.5714285714,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 81758.2417582418,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 82087.9120879121,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 82417.5824175824,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 82747.2527472528,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 83076.9230769231,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 83406.5934065934,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 83736.2637362637,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 84065.9340659341,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 84395.6043956044,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 84725.2747252748,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 85054.9450549451,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 85384.6153846154,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 85714.2857142857,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 86043.9560439561,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 86373.6263736264,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 86703.2967032967,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 87692.3076923077,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 89010.989010989,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 90329.6703296704,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 91648.3516483517,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 92967.032967033,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 94285.7142857143,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 95604.3956043957,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 96923.076923077,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 108131.868131868,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 108461.538461539,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 108791.208791209,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 109120.879120879,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 109450.54945055,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 109780.21978022,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 110109.89010989,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 110439.560439561,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 110769.230769231,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 111098.901098901,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 111428.571428572,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 111758.241758242,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 112087.912087912,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 112417.582417583,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 112747.252747253,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 113076.923076923,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 113406.593406594,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 113736.263736264,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 114065.934065934,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 114395.604395605,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 114725.274725275,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 115054.945054945,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 115384.615384616,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 115714.285714286,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 116043.956043956,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 116373.626373627,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 116703.296703297,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 117032.967032967,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 117362.637362637,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 117692.307692308,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 118021.978021978,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            },
+            {
+              "strumtime": 118351.648351648,
+              "event": "add camera zoom",
+              "variable1": "0.015",
+              "variable2": "0.03"
+            }
+        ],
 		"bpm": 182,
 		"song": "2hot",
 		"needsVoices": true

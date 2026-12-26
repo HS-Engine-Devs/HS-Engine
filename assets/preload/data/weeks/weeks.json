@@ -59,7 +59,7 @@
         {
             "name": "DUE DEBTS",
             "texture": "weekend1",
-            "songs": ["Darnell", "Lit-Up", "2hot"],
+            "songs": ["Darnell", "Lit-Up", "2hot", "Blazin"],
             "characters": ["darnell", "pico-player", "nene"],
             "difficulties": ["easy", "normal", "hard"],
             "color": "0x6560D1"
