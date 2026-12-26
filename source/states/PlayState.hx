@@ -981,6 +981,7 @@ class PlayState extends MusicBeatState
                     scrollingSky.updateHitbox();
                     scrollingSky.velocity.x = -22;
                     scrollingSky.antialiasing = true;
+					scrollingSky.color = 0xFFCFCFCF;
                     add(scrollingSky);
 
                     scrollingSkyAdd = new TiledSkyBackdrop(skyGraphic, camGame, scrollingSky);
