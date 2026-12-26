@@ -2,7 +2,7 @@
 <project>
 	<!-- _________________________ Application Settings _________________________ -->
 
-	<app title="Friday Night Funkin': HS-Engine" file="HS-Engine" packageName="com.gidkg.funkin" package="com.gidkg.funkin" main="Main" version="0.9.5" company="HaxelDev" />
+	<app title="Friday Night Funkin': HS-Engine" file="HS-Engine" packageName="com.haxeldev.funkin" package="com.haxeldev.funkin" main="Main" version="1.0.0" company="HaxelDev" />
 
 	<!--Switch Export with Unique ApplicationID and Icon-->
 	<set name="APP_ID" value="0x0100f6c013bbc000" />
