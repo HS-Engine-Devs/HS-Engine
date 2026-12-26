@@ -131,6 +131,42 @@ class Paths
 		return getPath('videos/$key.mp4', TEXT, library);
 	}
 
+    /** Resolve a local video for VLC, including named asset libraries and ZIP mods. */
+    public static function resolveVideo(key:String, ?library:String):String {
+        if (key == null) return null;
+        key = key.trim();
+        if (key.toLowerCase().endsWith(".mp4")) key = key.substr(0, key.length - 4);
+        if (!system.AssetCatalog.validRelative(key)) return null;
+        var relative = "videos/" + key + ".mp4";
+        #if sys
+        var mod = ModPaths.modFolder(relative);
+        if (ModPaths.exists(mod) && !ModPaths.isDirectory(mod)) return ModPaths.physicalPath(mod);
+        #end
+        var candidates:Array<String> = [];
+        if (library != null) candidates.push(system.AssetCatalog.basePath(relative, library));
+        candidates.push(getPath(relative, TEXT, null));
+        candidates.push(system.AssetCatalog.basePath(relative));
+        for (candidate in candidates) {
+            if (candidate == null) continue;
+            #if sys
+            var disk = system.AssetCatalog.diskPath(candidate);
+            if (disk != null) return ModPaths.physicalPath(disk);
+            #end
+            try {
+                // The OpenFL ID is not a filesystem path for named libraries.
+                if (OpenFlAssets.exists(candidate)) {
+                    var path = OpenFlAssets.getPath(candidate);
+                    #if sys
+                    if (path != null && sys.FileSystem.exists(path) && !sys.FileSystem.isDirectory(path)) return path;
+                    #else
+                    if (path != null) return path;
+                    #end
+                }
+            } catch (_:Dynamic) {}
+        }
+        return null;
+    }
+
 	inline static public function voices(song:String):Any
 	{
 		#if sys

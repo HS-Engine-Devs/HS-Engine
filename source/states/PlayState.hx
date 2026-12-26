@@ -13,6 +13,7 @@ import game.GhostTapInput;
 import game.NoteBehaviorRegistry;
 import game.NativeNoteActions;
 import system.EventDuration;
+import system.CutsceneSession;
 import system.Section.SwagSection;
 import system.Song.SwagSong;
 import shaders.WiggleEffect.WiggleEffectType;
@@ -973,7 +974,7 @@ class PlayState extends MusicBeatState
 		            // Repeat on both axes to cover the viewport at every camera zoom.
 		            // Only velocity.x moves, so the sky still scrolls horizontally.
 		            var scrollingSky = new FlxBackdrop(Paths.image("phillyBlazin/skyBlur", "weekend1"), 0, 0, true, true);
-		            scrollingSky.setPosition(-650, -375);
+		            scrollingSky.setPosition(650, -400);
 		            scrollingSky.scrollFactor.set(0.1, 0.1);
 		            scrollingSky.scale.set(0.65, 0.65);
 		            scrollingSky.updateHitbox();
@@ -1593,17 +1594,26 @@ class PlayState extends MusicBeatState
 					startVideo('stressCutscene');
 				case 'darnell':
 					darnellVideo();
-				default:
-					#if sys
-                    var cutscenePath:String = ModPaths.script("data/cutscenes/" + SONG.song.toLowerCase());
-					if (ModPaths.exists(cutscenePath)) {
-                        addScript(cutscenePath); 
-                        callOnScripts('startCutscene', []);
-                    } else {
-                        startCountdown();
-                    }
-					#end
-					    startCountdown();
+                default:
+                    #if sys
+                    var cutscenePath = system.AssetCatalog.dataPath("cutscenes/" + SONG.song.toLowerCase() + ".hx");
+                    var previousScriptCount = scripts.length;
+                    if (cutscenePath != null) addScript(cutscenePath);
+                    if (scripts.length > previousScriptCount) {
+                        var cutsceneScript = scripts[scripts.length - 1];
+                        var hook = cutsceneScript.interp.variables.get("startCutscene");
+                        if (Reflect.isFunction(hook)) {
+                            inCutscene = true;
+                            setOnScripts("inCutscene", true);
+                            var result = cutsceneScript.callFunction("startCutscene", []);
+                            if ((!cutsceneScript.scriptLog.lastCallOK || result == false) && !runVideo)
+                                startCountdown();
+                            // A successful asynchronous hook owns the countdown.
+                        } else startCountdown();
+                    } else startCountdown();
+                    #else
+                    startCountdown();
+                    #end
 			}
 			seenCutscene = true;
 		}
@@ -1654,24 +1664,14 @@ class PlayState extends MusicBeatState
             if (stageCurtains != null) remove(stageCurtains);
 		});
 
-		variables.set("startVideo", function(videoFile:String) {
-            // An old cutscene must not interrupt a seek.
+        variables.set("startVideo", function(videoFile:String, ?library:String):Bool {
+            // Preserve seek replay's old no-op behavior.
             if (isChartSeeking) return true;
-			#if VIDEOS
-			if(sys.FileSystem.exists(Paths.video(videoFile))) {
-				startVideo(videoFile);
-				return true;
-			}
-			return false;
-			#else
-			if(endingSong) {
-				endSong();
-			} else {
-				startCountdown();
-			}
-			return true;
-			#end
-		});
+            return startVideo(videoFile, library);
+        });
+        variables.set("skipVideo", function():Bool {
+            return skipVideo();
+        });
 
 		variables.set("getObject", function(object:String) {
 			var object:FlxSprite = Stage.objectMap.get(object);
@@ -1880,43 +1880,38 @@ class PlayState extends MusicBeatState
 		});
 	}
 
-	public var runVideo:Bool = false;
-	public var videoOver:Bool = false;
+    public var runVideo:Bool = false;
+    public var videoOver:Bool = false;
+    #if VIDEOS
     public var video:FlxVideo = null;
+    #else
+    public var video:Dynamic = null;
+    #end
     public var black:FlxSprite = null;
+    /** Disable automatic outro videos from a mod without replacing endSong. */
+    public var playEndVideo:Bool = true;
+    var videoSession:CutsceneSession;
+    var videoLibrary:String;
+    var videoLaunched:Bool = false;
+    var videoPlaying:Bool = false;
+    var videoStartWait:Float = 0;
+    var videoHUDVisible:Bool = true;
+    var destroyingPlayState:Bool = false;
+    var songCompletionDispatched:Bool = false;
 
-    function darnellVideo() {
-		runVideo = true;
-		inCutscene = true;
-		camHUD.visible = false;
-		FlxG.camera.zoom = 1.3;
-
-		#if VIDEOS
-		black = new FlxSprite(-100, -100).makeGraphic(FlxG.width * 2, FlxG.height * 2, FlxColor.BLACK);
-		black.scrollFactor.set();
-		add(black);
-
-		video = new FlxVideo();
-		video.load(Paths.video('darnellCutscene'));
-		video.onEndReached.add(function()
-		{
-			video.dispose();
-			black.visible = false;
-			videoOver = true;
-			runVideo = false;
-			darnellIntro();
-			return;
-		}, true);
-
-		video.play();
-		#else
-		Logger.log('Warn: Platform not supported!');
-		darnellIntro();
-		return;
-		#end
-	}
+    function darnellVideo():Void {
+        inCutscene = true;
+        camHUD.visible = false;
+        FlxG.camera.zoom = 1.3;
+        requestVideo("darnellCutscene", darnellIntro);
+    }
 
     function darnellIntro() {
+        inCutscene = true;
+        camHUD.visible = false;
+        #if sys
+        setOnScripts("inCutscene", true);
+        #end
 	    var beatTime:Float;
 	    var picoPos:FlxPoint;
 	    var darnellPos:FlxPoint;
@@ -2000,61 +1995,153 @@ class PlayState extends MusicBeatState
 			FlxTween.tween(FlxG.camera, {zoom: 0.75}, 2, { ease: FlxEase.sineInOut });
 		});
 
-		cutsceneManager.start();
-	}
+        cutsceneManager.onComplete.add(function() {
+            if (!countdownPrepared && !startedCountdown) startCountdown();
+        });
+        cutsceneManager.start();
+    }
 
-	public function startVideo(name:String)
-	{
-		#if VIDEOS
-		runVideo = true;
-		inCutscene = true;
-		camHUD.visible = false;
+    /** Request a local intro/outro MP4. True means the continuation is owned
+        by this request, including the fallback if the video is unavailable. */
+    public function startVideo(name:String, ?library:String):Bool {
+        if (isChartSeeking || startedInChartEditor || destroyingPlayState) return false;
+        if (!endingSong && (startedCountdown || countdownPrepared)) {
+            Logger.warn("Video cutscene ignored during gameplay: " + name);
+            return false;
+        }
+        if (songCompletionDispatched) return false;
+        return requestVideo(name, startAndEnd, library);
+    }
 
-		var filepath:String = Paths.video(name);
-		#if sys
-		if(!sys.FileSystem.exists(filepath))
-		#else
-		if(!Assets.exists(filepath))
-		#end
-		{
-			Logger.log('Warn: Couldnt find video file: ' + name);
-			startAndEnd();
-			return;
-		}
+    function requestVideo(name:String, continuation:Void->Void, ?library:String):Bool {
+        if (destroyingPlayState || videoSession != null) return false;
+        videoSession = new CutsceneSession(name, continuation);
+        videoLibrary = library;
+        videoLaunched = false;
+        videoPlaying = false;
+        videoStartWait = 0;
+        videoHUDVisible = camHUD.visible;
+        runVideo = true;
+        videoOver = false;
+        inCutscene = true;
+        camHUD.visible = false;
+        #if sys
+        setOnScripts("inCutscene", true);
+        #end
+        black = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, FlxColor.BLACK);
+        black.scrollFactor.set(0, 0);
+        black.cameras = [camOther];
+        add(black);
+        Logger.info("Video cutscene queued: " + name + (endingSong ? " (outro)" : " (intro)"));
+        return true;
+    }
 
-		black = new FlxSprite(-100, -100).makeGraphic(FlxG.width * 2, FlxG.height * 2, FlxColor.BLACK);
-		black.scrollFactor.set();
-		add(black);
+    public function skipVideo():Bool {
+        return videoSession != null && videoSession.requestFinish("skipped");
+    }
 
-		video = new FlxVideo();
-		// Recent versions
-		video.load(filepath);
-		video.onEndReached.add(function()
-		{
-			video.dispose();
-			videoOver = true;
-			runVideo = false;
-			black.visible = false;
-			startAndEnd();
-			return;
-		}, true);
-		video.play();
-		#else
-		Logger.log('Warn: Platform not supported!');
-		startAndEnd();
-		return;
-		#end
-	}
+    function launchVideoCutscene(session:CutsceneSession):Void {
+        videoLaunched = true;
+        #if VIDEOS
+        try {
+            var filepath = Paths.resolveVideo(session.name, videoLibrary);
+            if (filepath == null) {
+                session.requestFinish("missing file");
+                return;
+            }
+            var player = new FlxVideo();
+            video = player;
+            // Register before load/play, and only let this session's callbacks
+            // submit a result. Disposal and continuation run in update, not VLC.
+            player.onEndReached.add(function() {
+                if (videoSession == session) session.requestFinish("completed");
+            }, true);
+            player.onPlaying.add(function() {
+                if (videoSession == session) videoPlaying = true;
+            }, true);
+            // Different hxvlc releases use different error-signal payloads.
+            // An optional Dynamic parameter accepts both interfaces.
+            try {
+                var errorSignal:Dynamic = Reflect.getProperty(player, "onEncounteredError");
+                if (errorSignal != null) errorSignal.add(function(?message:Dynamic) {
+                    if (videoSession == session) session.requestFinish("decoder error" + (message == null ? "" : ": " + Std.string(message)));
+                }, true);
+            } catch (error:Dynamic) {
+                Logger.debug("Video error signal unavailable: " + error);
+            }
+            if (!player.load(filepath)) {
+                session.requestFinish("load failed");
+                return;
+            }
+            // Older hxvlc versions may already add this display object.
+            if (player.parent == null) FlxG.game.addChild(player);
+            player.play();
+            Logger.info("Video cutscene opened: " + filepath);
+        } catch (error:Dynamic) {
+            session.requestFinish("playback error: " + Std.string(error));
+        }
+        #else
+        session.requestFinish("VIDEOS disabled");
+        #end
+    }
 
-	function startAndEnd()
-	{
-		camHUD.visible = true;
+    function updateVideoCutscene(elapsed:Float):Void {
+        var session = videoSession;
+        if (session == null) return;
+        if (FlxG.keys.justPressed.ENTER || FlxG.keys.justPressed.ESCAPE) skipVideo();
+        if (session.reason == null) {
+            // Don't start audio under the incoming state transition.
+            if (!videoLaunched && !system.StateTransition.isBusy()) launchVideoCutscene(session);
+            else if (videoLaunched && !videoPlaying) {
+                videoStartWait += elapsed;
+                if (videoStartWait >= 10) session.requestFinish("startup timeout");
+            }
+        }
+        if (session.reason == null) return;
+        var continuation = session.takeContinuation();
+        // Clear identity before dispose: a late EOF/error cannot run again.
+        videoSession = null;
+        disposeVideoPlayer();
+        runVideo = false;
+        videoOver = true;
+        inCutscene = false;
+        #if sys
+        setOnScripts("inCutscene", false);
+        #end
+        if (!endingSong) {
+            removeVideoCover();
+            camHUD.visible = videoHUDVisible;
+        }
+        if (session.reason == "completed" || session.reason == "skipped")
+            Logger.info("Video cutscene " + session.name + ": " + session.reason);
+        else Logger.warn("Video cutscene " + session.name + ": " + session.reason + "; continuing");
+        if (continuation != null && !destroyingPlayState && FlxG.state == this) {
+            continuation();
+        }
+    }
 
-		if(endingSong)
-			endSong();
-		else
-			startCountdown();
-	}
+    function disposeVideoPlayer():Void {
+        #if VIDEOS
+        var player = video;
+        video = null;
+        if (player != null) {
+            try { player.dispose(); } catch (error:Dynamic) { Logger.warn("Video disposal: " + error); }
+            try { if (player.parent != null) player.parent.removeChild(player); } catch (error:Dynamic) { Logger.warn("Video removal: " + error); }
+        }
+        #end
+    }
+
+    function removeVideoCover():Void {
+        if (black == null) return;
+        remove(black, true);
+        black.destroy();
+        black = null;
+    }
+
+    function startAndEnd():Void {
+        if (endingSong) completeSong();
+        else startCountdown();
+    }
 
 	var startTimer:FlxTimer;
 	var perfectMode:Bool = false;
@@ -2067,7 +2154,7 @@ class PlayState extends MusicBeatState
 
 	public function startCountdown():Void
 	{
-		if (startedCountdown || countdownPrepared) return;
+		if (startedCountdown || countdownPrepared || runVideo || endingSong || destroyingPlayState) return;
 		countdownPrepared = true;
 		Logger.debug("Countdown prepared for " + SONG.song);
 
@@ -2075,6 +2162,9 @@ class PlayState extends MusicBeatState
 
 		inCutscene = false;
 		camHUD.visible = true;
+        #if sys
+        setOnScripts("inCutscene", false);
+        #end
 
 		generateStaticArrows(0);
 		generateStaticArrows(1);
@@ -3079,6 +3169,11 @@ class PlayState extends MusicBeatState
 			if (system.StateTransition.isBusy()) return;
 			leavingForSong = false;
 		}
+        if (runVideo) {
+            updateVideoCutscene(elapsed);
+            return;
+        }
+        if (endingSong) return;
         if (chartTestMode && chartSeekStart >= 0) {
             if (FlxG.keys.justPressed.ESCAPE) {
                 returnToChartEditor();
@@ -3130,29 +3225,6 @@ class PlayState extends MusicBeatState
             }
         }
 
-        #if VIDEOS
-        if (runVideo && !videoOver && isStoryMode) {
-			if (FlxG.keys.justPressed.ENTER) {
-                FlxTween.tween(video, {alpha: 0, volume: 0}, 0.4, {
-                    ease: FlxEase.quadInOut,
-                    startDelay: 0.2,
-                    type: FlxTween.ONESHOT,
-                    onComplete: function(tween:FlxTween) {
-                        video.dispose();
-                        black.visible = false;
-			    		videoOver = true;
-						runVideo = false;
-			    		if (SONG.song.toLowerCase() == 'darnell') {
-                            darnellIntro();
-                        } else {
-                            startAndEnd();
-                        }
-			    		return;
-                    }
-                });
-		    }
-        }
-        #end
 
 		if (FlxG.keys.justPressed.NINE)
 		{
@@ -3192,7 +3264,9 @@ class PlayState extends MusicBeatState
 		callOnScripts("update", [elapsed]);
 		#end
 
+        if (runVideo || endingSong) return;
 		super.update(elapsed);
+        if (runVideo || endingSong) return;
 
 		accuracy = calculateRatingPercent();
 
@@ -3917,16 +3991,25 @@ class PlayState extends MusicBeatState
 
 	function endSong():Void
 	{
-        if (isChartSeeking) return;
+        if (isChartSeeking || endingSong || destroyingPlayState || runVideo) return;
+        endingSong = true;
         Logger.info("Song finished: " + SONG.song + " | score=" + songScore + " | misses=" + songMisses
             + (chartTestMode ? " | chart test" : ""));
 		canPause = false;
 		deathCounter = 0;
-		FlxG.sound.music.volume = 0;
-		vocals.volume = 0;
-		seenCutscene = false;
-		inCutscene = false;
-		endingSong = true;
+        if (FlxG.sound.music != null) {
+            FlxG.sound.music.onComplete = null;
+            FlxG.sound.music.volume = 0;
+            FlxG.sound.music.stop();
+        }
+        if (vocals != null) {
+            vocals.volume = 0;
+            vocals.stop();
+        }
+        lightningActive = false;
+        if (lightningSound != null) lightningSound.stop();
+        seenCutscene = false;
+        inCutscene = false;
 
         // A chart test is not a scored playthrough or a story progression.
         if (chartTestMode) {
@@ -3941,8 +4024,35 @@ class PlayState extends MusicBeatState
 		}
 
 		#if sys
-		callOnScripts('endSong', []);
-		#end
+        callOnScripts('endSong', []);
+        #end
+        // The script may supply its own outro; it always wins over defaults.
+        if (runVideo) return;
+        var allowDefaultRoute = isStoryMode
+            ? (storyPlaylist.length <= 1 ? goToStory : goToGame) : goToFreeplay;
+        if (playEndVideo && !startedInChartEditor && allowDefaultRoute) {
+            var outro = switch (SONG.song.toLowerCase()) {
+                case "2hot": "2hotCutscene";
+                case "blazin": "blazinCutscene";
+                default: null;
+            };
+            if (outro != null && requestVideo(outro, completeSong)) return;
+        }
+        completeSong();
+    }
+
+    function completeSong():Void {
+        if (songCompletionDispatched || destroyingPlayState) return;
+        songCompletionDispatched = true;
+        inCutscene = false;
+        // Keep the black cover during the outgoing route. If a custom script
+        // owns the destination, restore the scene rather than trapping it.
+        var automaticRoute = isStoryMode
+            ? (storyPlaylist.length <= 1 ? goToStory : goToGame) : goToFreeplay;
+        if (!automaticRoute && black != null) {
+            removeVideoCover();
+            camHUD.visible = videoHUDVisible;
+        }
 
 		if (isStoryMode)
 		{
@@ -5429,6 +5539,12 @@ class PlayState extends MusicBeatState
 	}
 
     override function destroy():Void {
+        destroyingPlayState = true;
+        if (videoSession != null) videoSession.cancel();
+        videoSession = null;
+        runVideo = false;
+        disposeVideoPlayer();
+        removeVideoCover();
         finishChartSeekManagers();
 		#if sys
 		callOnScripts("destroy", []);
