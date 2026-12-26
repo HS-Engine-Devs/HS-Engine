@@ -973,7 +973,7 @@ class PlayState extends MusicBeatState
 		            // Repeat on both axes to cover the viewport at every camera zoom.
 		            // Only velocity.x moves, so the sky still scrolls horizontally.
 		            var scrollingSky = new FlxBackdrop(Paths.image("phillyBlazin/skyBlur", "weekend1"), 0, 0, true, true);
-		            scrollingSky.setPosition(1000, -175);
+		            scrollingSky.setPosition(1600, -175);
 		            scrollingSky.scrollFactor.set();
 		            scrollingSky.scale.set(1.75, 1.75);
 		            scrollingSky.updateHitbox();
@@ -1260,7 +1260,7 @@ class PlayState extends MusicBeatState
 				gf.y = 430;
 			case "phillyBlazin":
                 boyfriend.setPosition(900 + boyfriend.characterOffset[0], 800 + boyfriend.characterOffset[1]);
-                gf.setPosition(1453 - 453 + gf.characterOffset[0], 600 + gf.characterOffset[1]);
+                gf.setPosition(1453 - 453 + gf.characterOffset[0], 605 + gf.characterOffset[1]);
                 dad.setPosition(300 + dad.characterOffset[0], 800 + dad.characterOffset[1]);
 
                 // Initial camera position uses the opponent's authored camera offset.
