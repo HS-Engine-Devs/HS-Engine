@@ -31,6 +31,8 @@ class GameOverSubstate extends MusicBeatSubstate
 				daBf = 'bf-pixel-dead';
 			case 'phillyStreets':
 				daBf = "pico-playable";
+			case 'phillyBlazin':
+				daBf = "pico-blazin";
 			default:
 				daBf = 'bf';
 		}
@@ -83,7 +85,7 @@ class GameOverSubstate extends MusicBeatSubstate
 		camFollow = new FlxObject(bf.getGraphicMidpoint().x, bf.getGraphicMidpoint().y, 1, 1);
 		add(camFollow);
 
-		if (PlayState.curStage == "phillyStreets") {
+		if (PlayState.curStage == "phillyStreets" || PlayState.curStage == "phillyBlazin") {
 			FlxG.sound.play(Paths.sound('fnf_loss_sfx-pico-gutpunch', 'weekend1'));
 		} else {
 		    FlxG.sound.play(Paths.sound('fnf_loss_sfx' + stageSuffix));
@@ -174,7 +176,7 @@ class GameOverSubstate extends MusicBeatSubstate
 	private function coolStartDeath(?vol:Float = 1):Void
 	{
 		if (!isEnding) {
-			if (PlayState.curStage == "phillyStreets") {
+			if (PlayState.curStage == "phillyStreets" || PlayState.curStage == "phillyBlazin") {
 			    FlxG.sound.playMusic(Paths.music('gameOver-pico', "weekend1"), vol);
 			} else {
 				FlxG.sound.playMusic(Paths.music('gameOver' + stageSuffix), vol);
@@ -206,7 +208,7 @@ class GameOverSubstate extends MusicBeatSubstate
 			}
 
 			FlxG.sound.music.stop();
-			if (PlayState.curStage == "phillyStreets") {
+			if (PlayState.curStage == "phillyStreets" || PlayState.curStage == "phillyBlazin") {
 			    FlxG.sound.play(Paths.music('gameOverEnd-pico', 'weekend1'));
 			} else {
 				FlxG.sound.play(Paths.music('gameOverEnd' + stageSuffix));
