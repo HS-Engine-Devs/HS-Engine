@@ -374,7 +374,7 @@ class KeyBindMenu extends FlxSubState
             Logger.info("Key bindings saved: " + keys.join("-"));
         }
         leaving = true;
-        FlxG.sound.play(Paths.sound('cancelMenu'));
+        // FlxG.sound.play(Paths.sound('cancelMenu'));
         close();
     }
 
