@@ -5,6 +5,7 @@ import flixel.graphics.frames.FlxAtlasFrames;
 import system.AssetCatalog;
 import system.StageAssets;
 import system.Song.SwagSong;
+import game.Event.ChartEvent;
 
 using StringTools;
 
@@ -40,12 +41,34 @@ class NoteSkin {
 
     public static function normalize(id:String):String {
         if (id == null) return "";
-        return id.trim().toLowerCase();
+        var key = id.trim().toLowerCase();
+        if (key.endsWith(".json")) key = key.substr(0, key.length - 5);
+        return key;
     }
 
     public static function isChangeEvent(name:String):Bool {
-        var key = normalize(name);
-        return key == "change noteskin" || key == "change-noteskin" || key == "changenoteskin";
+        if (name == null) return false;
+        return (~/[\s_-]+/g).replace(name.trim().toLowerCase(), "") == "changenoteskin";
+    }
+
+    /** The documented ID is Value 1. Accept an older/accidental Value 2 too
+        when Value 1 is blank (or the legacy all-sides selector). */
+    public static function eventSkinId(event:ChartEvent):String {
+        if (event == null) return "";
+        var first = normalize(event.variable1);
+        var second = normalize(event.variable2);
+        return (first == "" || first == "all") && second != "" ? second : first;
+    }
+
+    /** Resolve reset, vanilla, and invalid IDs consistently in gameplay/preview. */
+    public static function isLoadable(id:String):Bool {
+        return !isReset(id) && !isVanilla(id);
+    }
+
+    /** A new play/edit session must re-read JSON, including previously failed
+        definitions. Existing sprites retain their atlas references. */
+    public static function beginSession():Void {
+        clearCache();
     }
 
     public static function isReset(id:String):Bool {
@@ -98,14 +121,29 @@ class NoteSkin {
 
         atlas = StageAssets.atlas(spritePath);
         if (atlas == null || atlas.frames == null) throw "Missing atlas " + spritePath;
-        for (list in [statics, pressed, confirm, scroll, hold, holdEnd]) for (prefix in list) {
-            var found = false;
-            for (frame in atlas.frames) if (frame.name != null && frame.name.startsWith(prefix)) {
-                found = true;
-                break;
+        // Compatibility with atlases that name their resting arrows as a frame
+        // of the press animation (e.g. the pixel atlas shipped by a mod).
+        // Do not guess for arbitrary prefix names: only the old documented names.
+        var directions = ["left", "down", "up", "right"];
+        for (lane in 0...4) {
+            var prefix = statics[lane];
+            if (!hasPrefix(prefix) && prefix == "arrow static " + directions[lane]) {
+                var candidates = ["arrow" + directions[lane].toUpperCase(), directions[lane] + " press0002"];
+                for (candidate in candidates) if (hasPrefix(candidate)) {
+                    statics[lane] = candidate;
+                    Logger.info("Noteskin " + id + ": static " + directions[lane] + " -> " + candidate);
+                    break;
+                }
             }
-            if (!found) throw 'Missing animation prefix "' + prefix + '" in ' + spritePath;
         }
+        for (list in [statics, pressed, confirm, scroll, hold, holdEnd]) for (prefix in list)
+            if (!hasPrefix(prefix)) throw 'Missing animation prefix "' + prefix + '" in ' + spritePath;
+    }
+
+    function hasPrefix(prefix:String):Bool {
+        for (frame in atlas.frames)
+            if (frame.name != null && frame.name.startsWith(prefix)) return true;
+        return false;
     }
 
     public static function load(id:String):NoteSkin {
@@ -135,7 +173,7 @@ class NoteSkin {
             }
             var skin = new NoteSkin(id, data);
             cache.set(id, skin);
-            Logger.info("Noteskin loaded: " + id + " (" + skin.spritePath + ")");
+            Logger.info("Noteskin loaded: " + id + " | JSON=" + path + " | atlas=" + skin.spritePath);
             return skin;
         } catch (e:Dynamic) {
             failed.set(id, true);

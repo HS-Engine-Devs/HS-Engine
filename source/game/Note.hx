@@ -316,6 +316,11 @@ class Note extends FlxSprite
         var oldOffsetX = offsetX;
         var oldOffsetY = offsetY;
         clipRect = null;
+        // Clear all skin-specific animations even when both skins use one atlas.
+        for (lane in NoteSkin.colors) for (suffix in ["Scroll", "hold", "holdend"]) {
+            var name = lane + suffix;
+            if (animation.getByName(name) != null) animation.remove(name);
+        }
         noteSkin = skin;
         installVisual(skin);
         animation.play(anim, true);

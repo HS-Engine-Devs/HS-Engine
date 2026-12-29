@@ -211,7 +211,11 @@ class PlayState extends MusicBeatState
         if (game.NoteSkin.isReset(id)) next = initialNoteSkin;
         else if (!game.NoteSkin.isVanilla(id)) {
             next = game.NoteSkin.load(id);
-            if (next == null) return false;
+            if (next == null) {
+                Logger.warn("Change Noteskin failed for '" + id + "'; keeping "
+                    + (noteSkin == null ? "vanilla" : noteSkin.id));
+                return false;
+            }
         }
         if (noteSkin == next) return true;
         noteSkin = next;
@@ -415,10 +419,12 @@ class PlayState extends MusicBeatState
 			FlxG.sound.music.stop();
         }
 
+        if (SONG == null) SONG = Song.loadFromJson('tutorial', 'tutorial');
+        game.NoteSkin.beginSession();
         songEvents = [];
         if (SONG.events != null) {
             for (event in SONG.events) {
-                if (event != null)
+                if (event != null && event.event != null && Math.isFinite(event.strumtime))
                     songEvents.push(event);
             }
         }
@@ -445,8 +451,6 @@ class PlayState extends MusicBeatState
 		persistentUpdate = true;
 		persistentDraw = true;
 
-		if (SONG == null)
-			SONG = Song.loadFromJson('tutorial');
 
 		Logger.info("Preparing " + SONG.song + " / " + storyDifficultyText + " | BPM=" + SONG.bpm
 			+ " | mode=" + (chartTestMode ? "CHART TEST" : isStoryMode ? "STORY" : "FREEPLAY")
@@ -2815,9 +2819,14 @@ class PlayState extends MusicBeatState
         initialNoteSkin = game.NoteSkin.forSong(songData);
         noteSkin = initialNoteSkin;
         // Parse and load event atlases during loading, not on the beat.
-        for (event in songEvents) if (game.NoteSkin.isChangeEvent(event.event)
-            && !game.NoteSkin.isReset(event.variable1) && !game.NoteSkin.isVanilla(event.variable1))
-            game.NoteSkin.load(event.variable1);
+        // Zero-time visual events determine the art from the very first frame
+        // (including the countdown), before any notes/receptors are constructed.
+        for (event in songEvents) if (game.NoteSkin.isChangeEvent(event.event)) {
+            var id = game.NoteSkin.eventSkinId(event);
+            if (game.NoteSkin.isLoadable(id)) game.NoteSkin.load(id);
+            if (event.strumtime <= 0) changeNoteSkin(id);
+        }
+        Logger.info("Starting noteskin: " + (noteSkin == null ? "vanilla" : noteSkin.id));
         initializeNativeNoteActions();
 		Conductor.changeBPM(songData.bpm);
 
@@ -3250,11 +3259,12 @@ class PlayState extends MusicBeatState
 		perfectMode = false;
 		#end
 
-        if (!inCutscene && !paused && generatedMusic && FlxG.sound.music != null && FlxG.sound.music.playing) {
-            while (songEvents.length > 0 && Conductor.songPosition >= songEvents[0].strumtime) {
-                var event = songEvents[0];
+        if (!startingSong && !inCutscene && !paused && generatedMusic && FlxG.sound.music != null && FlxG.sound.music.playing) {
+            var eventPosition = Math.isFinite(Conductor.songPosition) ? Conductor.songPosition : FlxG.sound.music.time;
+            while (songEvents.length > 0 && eventPosition >= songEvents[0].strumtime) {
+                // Remove before callbacks (scripts may request another state).
+                var event = songEvents.shift();
                 performEvent(event);
-                songEvents.shift();
             }
         }
 
@@ -3772,7 +3782,7 @@ class PlayState extends MusicBeatState
 
 	function performEvent(event:ChartEvent, restoring:Bool = false, notifyScripts:Bool = true) {
         if (event == null || event.event == null) return;
-        var kind = event.event.toLowerCase();
+        var kind = game.NoteSkin.isChangeEvent(event.event) ? "change noteskin" : StringTools.trim(event.event).toLowerCase();
         if (restoring && (kind == "screen shake" || kind == "flash")) {
             rememberSeekCameraEffect(event);
         } else {
@@ -3804,8 +3814,10 @@ class PlayState extends MusicBeatState
             case "camera focus":
                 setCameraFocus(event.variable1);
 
-			case "change noteskin" | "change-noteskin" | "changenoteskin":
-                changeNoteSkin(event.variable1);
+			case "change noteskin":
+                var id = game.NoteSkin.eventSkinId(event);
+                Logger.info("Change Noteskin event: '" + id + "' at " + Std.int(event.strumtime) + " ms");
+                changeNoteSkin(id);
 			case "change character":
 				var target = event.variable1;
 				var charName = event.variable2;

@@ -130,13 +130,14 @@ class ChartPreviewSubState extends FlxSubState {
         auto = Config.botplay;
         previewStage = ChartNoteArt.resolveStage(song);
         previewScrollSpeed = rawSpeed;
+        NoteSkin.beginSession();
         initialSkin = NoteSkin.forSong(song);
         currentSkin = initialSkin;
         art = artFor(currentSkin);
         var previewSkins:Array<NoteSkin> = [initialSkin];
         if (song.events != null) {
             var ordered = [for (i in 0...song.events.length)
-                if (song.events[i] != null && NoteSkin.isChangeEvent(song.events[i].event))
+                if (song.events[i] != null && Math.isFinite(song.events[i].strumtime) && NoteSkin.isChangeEvent(song.events[i].event))
                     {event:song.events[i], index:i}];
             ordered.sort(function(a,b) {
                 var byTime = Reflect.compare(a.event.strumtime, b.event.strumtime);
@@ -144,11 +145,12 @@ class ChartPreviewSubState extends FlxSubState {
             });
             skinEvents = [for (entry in ordered) entry.event];
             for (event in skinEvents) {
-                if (NoteSkin.isVanilla(event.variable1)) {
+                var id = NoteSkin.eventSkinId(event);
+                if (NoteSkin.isVanilla(id)) {
                     if (!previewSkins.contains(null)) previewSkins.push(null);
                     artFor(null);
-                } else if (!NoteSkin.isReset(event.variable1)) {
-                    var skin = NoteSkin.load(event.variable1);
+                } else if (!NoteSkin.isReset(id)) {
+                    var skin = NoteSkin.load(id);
                     if (skin != null && !previewSkins.contains(skin)) {
                         previewSkins.push(skin);
                         artFor(skin);
@@ -334,7 +336,7 @@ class ChartPreviewSubState extends FlxSubState {
 
     function processSkinEvents():Void {
         while (skinEventIndex < skinEvents.length && skinEvents[skinEventIndex].strumtime <= position) {
-            var id = skinEvents[skinEventIndex++].variable1;
+            var id = NoteSkin.eventSkinId(skinEvents[skinEventIndex++]);
             if (NoteSkin.isReset(id)) switchSkin(initialSkin);
             else if (NoteSkin.isVanilla(id)) switchSkin(null);
             else {

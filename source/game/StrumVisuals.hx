@@ -91,6 +91,8 @@ class StrumVisuals {
         var oldAnim = sprite.animation.curAnim == null ? "static" : sprite.animation.curAnim.name;
         var oldX = sprite.x;
         var oldY = sprite.y;
+        for (name in ["static", "pressed", "confirm", "noteIdle", "purple", "purplel", "blue", "green", "red"])
+            if (sprite.animation.getByName(name) != null) sprite.animation.remove(name);
         install(sprite, lane, stage, skin);
         if (sprite.animation.getByName(oldAnim) != null) sprite.animation.play(oldAnim, true);
         sprite.updateHitbox();

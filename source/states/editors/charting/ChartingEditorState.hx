@@ -339,6 +339,7 @@ class ChartingEditorState extends MusicBeatState
 	override function create()
 	{
 		curSection = lastSection;
+        game.NoteSkin.beginSession();
 
 		bg = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, ChartEditorTheme.BG);
         bg.scrollFactor.set(0, 0);
@@ -615,6 +616,7 @@ class ChartingEditorState extends MusicBeatState
         }, "danger");
 
         loadCurEvent = function() {
+            syncingEventFields = true;
 			if (curSelectedEvents.length > 0) {
 				var selected = curSelectedEvents[curEditingEventIndex];
 				eventDropDown.selectedLabel = selected.event;
@@ -639,6 +641,7 @@ class ChartingEditorState extends MusicBeatState
 					}
 				}
 			}
+            syncingEventFields = false;
 		}
 
         tab_events.add(ChartEditorTheme.heading(16, 14, panelW - 32, "Event properties"));
@@ -661,6 +664,9 @@ class ChartingEditorState extends MusicBeatState
 
     var stageInput:FlxUIInputText;
 	var gfInput:FlxUIInputText;
+    var noteSkinInput:FlxUIInputText;
+    var noteSkinRefreshPending:Bool = false;
+    var syncingEventFields:Bool = false;
 
     function addSongUI():Void
     {
@@ -734,12 +740,16 @@ class ChartingEditorState extends MusicBeatState
         });
         opponentDrop.selectedLabel = _song.player2;
 
-        tab.add(ChartEditorTheme.caption(16, 295, half, "STAGE"));
-        tab.add(ChartEditorTheme.caption(28 + half, 295, half, "GF VERSION"));
-        stageInput = ChartEditorTheme.input(16, 316, half, _song.stage == null ? "" : _song.stage);
-        gfInput = ChartEditorTheme.input(28 + half, 316, half, _song.gfVersion == null ? "" : _song.gfVersion);
+        var metaWidth = Std.int((panelW - 56) / 3);
+        tab.add(ChartEditorTheme.caption(16, 295, metaWidth, "STAGE"));
+        tab.add(ChartEditorTheme.caption(28 + metaWidth, 295, metaWidth, "GF VERSION"));
+        tab.add(ChartEditorTheme.caption(40 + metaWidth * 2, 295, metaWidth, "NOTESKIN"));
+        stageInput = ChartEditorTheme.input(16, 316, metaWidth, _song.stage == null ? "" : _song.stage);
+        gfInput = ChartEditorTheme.input(28 + metaWidth, 316, metaWidth, _song.gfVersion == null ? "" : _song.gfVersion);
+        noteSkinInput = ChartEditorTheme.input(40 + metaWidth * 2, 316, metaWidth, _song.noteSkin == null ? "" : _song.noteSkin);
         tab.add(stageInput);
         tab.add(gfInput);
+        tab.add(noteSkinInput);
 
         tab.add(ChartEditorTheme.caption(16, 366, panelW - 32, "AUDIO PREVIEW"));
         var check_mute_inst = ChartEditorTheme.check(16, 389, "Mute instrumental", 200);
@@ -1224,6 +1234,8 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         if (typingShit != null) typingShit.text = _song.song;
         if (stageInput != null) stageInput.text = _song.stage == null ? "" : _song.stage;
         if (gfInput != null) gfInput.text = _song.gfVersion == null ? "" : _song.gfVersion;
+        if (noteSkinInput != null) noteSkinInput.text = _song.noteSkin == null ? "" : _song.noteSkin;
+        noteSkinRefreshPending = false;
         if (songBpmStepper != null) songBpmStepper.value = _song.bpm;
         if (songSpeedStepper != null) songSpeedStepper.value = _song.speed;
         if (voicesCheck != null) voicesCheck.checked = _song.needsVoices;
@@ -1289,6 +1301,11 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                     }
                 default:
             }
+        } else if (id == FlxUIInputText.ENTER_EVENT && sender == noteSkinInput) {
+            enterUsedByHold = true;
+            noteSkinInput.hasFocus = false;
+            noteSkinRefreshPending = true; // Enter may explicitly retry a corrected JSON.
+            refreshNoteSkinPreview();
         } else if (id == FlxUIInputText.ENTER_EVENT && sender == sustainInput) {
             enterUsedByHold = true;
             applyNoteProperties(true);
@@ -1311,8 +1328,47 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                     recordUndoState();
                     _song.gfVersion = gf;
                 }
+            } else if (sender == noteSkinInput) {
+                var value = game.NoteSkin.normalize(noteSkinInput.text);
+                var skinId:String = value == "" ? null : value;
+                if (_song.noteSkin != skinId) {
+                    recordUndoState();
+                    _song.noteSkin = skinId;
+                    // Store immediately for save/test, but never load a partial ID
+                    // and rebuild sprite templates on every keystroke.
+                    noteSkinRefreshPending = true;
+                }
+            } else if ((sender == eventVar1 || sender == eventVar2) && !syncingEventFields
+                && curSelectedEvents.length > 0) {
+                var selected = curSelectedEvents[curEditingEventIndex];
+                // Editing existing skin event values no longer requires
+                // a second click on Update Event.
+                if (selected != null && game.NoteSkin.isChangeEvent(selected.event)
+                    && eventDropDown != null && game.NoteSkin.isChangeEvent(eventDropDown.selectedLabel)
+                    && (selected.variable1 != eventVar1.text || selected.variable2 != eventVar2.text)) {
+                    recordUndoState();
+                    selected.variable1 = eventVar1.text;
+                    selected.variable2 = eventVar2.text;
+                }
             }
         }
+    }
+
+    function refreshNoteSkinPreview():Void {
+        if (!noteSkinRefreshPending || _song == null) return;
+        noteSkinRefreshPending = false;
+        game.NoteSkin.beginSession();
+        if (noteSkinInput != null) {
+            syncingUI = true;
+            noteSkinInput.text = _song.noteSkin == null ? "" : _song.noteSkin;
+            syncingUI = false;
+        }
+        updateGrid();
+        var id = game.NoteSkin.normalize(_song.noteSkin);
+        if (game.NoteSkin.isLoadable(id) && game.NoteSkin.load(id) == null)
+            showStatus("Noteskin not found or invalid: " + id + " (using fallback)");
+        else
+            showStatus("Noteskin: " + (id == "" ? "default" : id));
     }
 
     function refreshTimingEdit():Void {
@@ -1349,7 +1405,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     }
 
     function clearKeyboardFocus():Void {
-        var fields:Array<FlxInputText> = [typingShit, stageInput, gfInput, inputNoteType, sustainInput, eventVar1, eventVar2];
+        var fields:Array<FlxInputText> = [typingShit, stageInput, gfInput, noteSkinInput, inputNoteType, sustainInput, eventVar1, eventVar2];
         for (field in fields) if (field != null) field.hasFocus = false;
         for (stepper in [stepperLength, stepperSectionBPM, songBpmStepper, songSpeedStepper, copyStepper, jumpStepper, shiftStepper]) {
             if (stepper == null) continue;
@@ -1360,7 +1416,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     }
 
     function keyboardFocus():Bool {
-        var fields:Array<FlxInputText> = [typingShit, stageInput, gfInput, inputNoteType, sustainInput, eventVar1, eventVar2];
+        var fields:Array<FlxInputText> = [typingShit, stageInput, gfInput, noteSkinInput, inputNoteType, sustainInput, eventVar1, eventVar2];
         for (field in fields) if (field != null && field.visible && field.hasFocus) return true;
         var steppers = [stepperLength, stepperSectionBPM, songBpmStepper, songSpeedStepper, copyStepper, jumpStepper, shiftStepper];
         for (stepper in steppers) {
@@ -1578,6 +1634,8 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         updateInterface();
         super.update(elapsed);
         if (leaving || subState != null || _file != null) return;
+        if (noteSkinRefreshPending && (noteSkinInput == null || !noteSkinInput.hasFocus || !noteSkinInput.visible))
+            refreshNoteSkinPreview();
         // MusicBeatState uses global stepCrochet; restore accurate editor step after its update.
         recalculateSteps();
     }
@@ -1878,7 +1936,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     function updateGrid():Void {
         if (timing == null || curRenderedNotes == null) return;
         var stage = ChartNoteArt.resolveStage(_song);
-        var skin = game.NoteSkin.forSong(_song);
+        var skin = noteSkinRefreshPending ? noteArtSkin : game.NoteSkin.forSong(_song);
         if (noteArtStage != stage || noteArtSkin != skin) {
             clearNoteSprites();
             noteArt.destroy();
@@ -2655,7 +2713,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         togglePlayback(false);
         var start = FlxG.sound.music.time;
         Logger.info("Starting chart preview: " + _song.song + " at " + Std.int(start) + " ms");
-        var fields:Array<FlxInputText> = [typingShit, stageInput, gfInput, inputNoteType, sustainInput, eventVar1, eventVar2];
+        var fields:Array<FlxInputText> = [typingShit, stageInput, gfInput, noteSkinInput, inputNoteType, sustainInput, eventVar1, eventVar2];
         for (field in fields)
             if (field != null) field.hasFocus = false;
         var oldUpdate = persistentUpdate;
