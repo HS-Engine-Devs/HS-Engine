@@ -1,228 +1,491 @@
 package substates;
 
+import flixel.FlxCamera;
 import flixel.FlxG;
 import flixel.FlxObject;
 import flixel.FlxSprite;
-import flixel.FlxSubState;
-import flixel.math.FlxPoint;
+import flixel.system.FlxSound;
+import flixel.text.FlxText;
 import flixel.util.FlxColor;
 import flixel.util.FlxTimer;
-import haxe.display.Display.Package;
+import system.GameOverAssets;
+import system.GameOverProfile;
+import system.GameOverProfile.GameOverPropProfile;
+import system.StageAssets;
+import system.StateTransition;
 
+/** The screen owns its animation/audio lifecycle. Profiles contain the art
+    and timing, gameplay and substate scripts provide optional custom behavior. */
 class GameOverSubstate extends MusicBeatSubstate
 {
-	var bf:Boyfriend;
-	var camFollow:FlxObject;
+    public var bf:Boyfriend;
+    public var camFollow:FlxObject;
+    public var deathCamera:FlxCamera;
+    public var profile(default, null):GameOverProfile;
+    public var phase(default, null):String = "intro";
+    public var isEnding(default, null):Bool = false;
+    public var daBf(default, null):String = "";
 
-	var stageSuffix:String = "";
-	var randomGameover:Int = 1;
-	var daBf:String = '';
+    // Compatibility aliases for existing Philly game-over scripts.
+    public var retryButton:FlxSprite;
+    public var nene:FlxSprite;
 
-	var retryButton:FlxSprite;
-	var nene:FlxSprite;
+    var game:PlayState;
+    var startX:Float;
+    var startY:Float;
+    var companionX:Float;
+    var companionY:Float;
+    var companionExists:Bool = false;
+    var deathAge:Float = 0;
+    var following:Bool = false;
+    var disposed:Bool = false;
+    var loadedProps:Array<DeathProp> = [];
+    var propMap:Map<String, FlxSprite> = new Map();
+    var lossAudio:FlxSound;
+    var loopAudio:FlxSound;
+    var voiceAudio:FlxSound;
+    var confirmAudio:FlxSound;
+    var retryTimer:FlxTimer;
+    var introName:String = "";
+    var loopName:String = "";
 
-	public function new(x:Float, y:Float)
-	{
-		var daStage = PlayState.curStage;
-		switch (daStage)
-		{
-			case 'school' | 'schoolEvil':
-				stageSuffix = '-pixel';
-				daBf = 'bf-pixel-dead';
-			case 'phillyStreets':
-				daBf = "pico-playable";
-			case 'phillyBlazin':
-				daBf = "pico-blazin";
-			default:
-				daBf = 'bf';
-		}
+    public function new(x:Float, y:Float)
+    {
+        super();
+        startX = x;
+        startY = y;
+        game = PlayState.instance;
+        // The parent passed screen-space coordinates. Capture GF before
+        // resetting scroll so introductory sprites share that coordinate space.
+        if (game != null && game.gf != null) {
+            var point = game.gf.getScreenPosition();
+            companionX = point.x;
+            companionY = point.y;
+            companionExists = true;
+            point.put();
+        }
+    }
 
-		var daSong = PlayState.SONG.song.toLowerCase();
+    override function create():Void
+    {
+        var song = PlayState.SONG == null ? "" : Paths.formatToSongPath(PlayState.SONG.song);
+        var stage = PlayState.curStage;
+        var player = game != null && game.boyfriend != null ? game.boyfriend.curCharacter
+            : PlayState.SONG != null ? PlayState.SONG.player1 : "bf";
+        var hasDeath = game != null && game.boyfriend != null
+            && game.boyfriend.animation.getByName("firstDeath") != null
+            && game.boyfriend.animation.getByName("deathLoop") != null;
+        var fallback = GameOverProfile.legacy(stage, song, PlayState.storyWeek, hasDeath ? player : null);
+        profile = GameOverProfile.legacy(stage, song, PlayState.storyWeek, hasDeath ? player : null);
+        GameOverAssets.loadProfile(profile, stage, player, song);
 
-		switch (daSong)
-		{
-			case 'stress':
-				daBf = 'bf-holding-gf-dead';
-		}
+        #if sys
+        if (game != null) {
+            // Runs after the old gameplay gameOver() hook, but before any
+            // character, sound or prop has been constructed.
+            game.callOnScripts("gameOverConfigure", [profile]);
+        }
+        #end
 
-		#if sys
-        PlayState.instance.setOnScripts("daBf", daBf);
-		#end
+        Logger.info("Game over: " + song + " | stage=" + stage + " | character="
+            + profile.character + " | position=" + Std.int(Conductor.songPosition) + " ms");
 
-		super();
+        Conductor.songPosition = 0;
+        Conductor.bpmChangeMap = [];
+        Conductor.changeBPM(profile.bpm);
+        if (FlxG.sound.music != null) {
+            FlxG.sound.music.onComplete = null;
+            FlxG.sound.music.stop();
+        }
 
-		Logger.info("Game over: " + daSong + " | stage=" + daStage + " | position=" + Std.int(Conductor.songPosition) + " ms");
-		Conductor.songPosition = 0;
+        deathCamera = FlxG.camera;
+        cameras = [deathCamera];
+        deathCamera.bgColor = profile.backgroundColor;
+        if (profile.clearFilters) {
+            deathCamera.setFilters([]);
+            deathCamera.filtersEnabled = false;
+        }
+        deathCamera.scroll.set();
+        deathCamera.target = null;
+        if (profile.cameraZoom > 0) deathCamera.zoom = profile.cameraZoom;
 
-		bf = new Boyfriend(x, y, daBf);
+        createCharacter(fallback.character);
+        #if sys
+        if (game != null) {
+            game.setOnScripts("daBf", daBf);
+            game.setOnScripts("gameOverState", this);
+        }
+        #end
+        // Draw order is independent of the order of the JSON fields.
+        for (spec in profile.props) if (spec.behindCharacter) createProp(spec);
+        if (bf != null) add(bf);
+        else createFallbackText();
+        for (spec in profile.props) if (!spec.behindCharacter) createProp(spec);
+        retryButton = getProp("retry");
+        nene = getProp("knife");
 
-		if (PlayState.curStage == "phillyStreets") {
-		    nene = new FlxSprite(PlayState.instance.gf.getScreenPosition().x + 135, PlayState.instance.gf.getScreenPosition().y - 20);
-		    nene.frames = Paths.getSparrowAtlas("NeneKnifeToss");
-		    nene.antialiasing = true;
-		    nene.animation.addByPrefix("throw", "knife toss", 24, false);
-		    nene.animation.play("throw");
-		    nene.animation.finishCallback = function(name:String) {
-		    	nene.visible = false;
-		    }
-		    add(nene);
+        camFollow = new FlxObject(FlxG.width / 2, FlxG.height / 2, 1, 1);
+        introName = playDeathAnimation(profile.introAnimation, "firstDeath");
+        updateFocus();
+        add(camFollow);
+        if (profile.cameraFollowFrame == 0) followCharacter();
 
-			add(bf);
+        revealProps(0, false);
+        var sound = GameOverAssets.audio(profile.lossSound, profile.audioLibrary, false);
+        lossAudio = playOneShot(sound, function() { lossAudio = null; });
 
-			retryButton = new FlxSprite(bf.x - 70, bf.y - 270);
-			retryButton.frames = Paths.getSparrowAtlas("Pico_Death_Retry");
-			retryButton.animation.addByPrefix("loop", "Retry Text Loop", 24);
-			retryButton.animation.addByPrefix("confirm", "Retry Text Confirm", 24, false);
-			retryButton.animation.play("loop");
-			retryButton.centerOffsets();
-			retryButton.antialiasing = true;
-			retryButton.visible = false;
-			add(retryButton);
-	    } else {
-			add(bf);
-		}
+        // MusicBeatSubstate loads the established data/substates script and
+        // invokes create/createPost. Its hooks now see all initialized fields.
+        super.create();
+        notifyScripts("gameOverReady");
+        if (introName == "") startDeathLoop();
+    }
 
-		camFollow = new FlxObject(bf.getGraphicMidpoint().x, bf.getGraphicMidpoint().y, 1, 1);
-		add(camFollow);
+    function createCharacter(fallback:String):Void
+    {
+        var attempted:Array<String> = [];
+        for (id in [profile.character, fallback, "bf"]) {
+            if (id == null || attempted.indexOf(id) >= 0) continue;
+            attempted.push(id);
+            if (!GameOverAssets.characterExists(id)) {
+                Logger.warn("Game over character not found: " + id);
+                continue;
+            }
+            var candidate:Boyfriend = null;
+            try {
+                candidate = new Boyfriend(startX + profile.characterOffset[0], startY + profile.characterOffset[1], id);
+                if (candidate.atlasLoadError != null) throw candidate.atlasLoadError;
+                bf = candidate;
+                daBf = id;
+                // The screen, not normal player dance/hold logic, advances
+                // death poses. FlxSprite's animation controller still updates.
+                bf.debugMode = true;
+                bf.skipDance = true;
+                bf.danceLockout = true;
+                return;
+            } catch (e:Dynamic) {
+                if (candidate != null) candidate.destroy();
+                Logger.warn("Game over could not load character " + id + ": " + e);
+            }
+        }
+        Logger.error("Game over: no usable character, enabling text fallback");
+    }
 
-		if (PlayState.curStage == "phillyStreets" || PlayState.curStage == "phillyBlazin") {
-			FlxG.sound.play(Paths.sound('fnf_loss_sfx-pico-gutpunch', 'weekend1'));
-		} else {
-		    FlxG.sound.play(Paths.sound('fnf_loss_sfx' + stageSuffix));
-		}
-		Conductor.changeBPM(100);
+    function createFallbackText():Void
+    {
+        var text = new FlxText(0, FlxG.height * 0.39, FlxG.width, "GAME OVER", 44);
+        text.setFormat(Paths.font("vcr.ttf"), 44, FlxColor.WHITE, CENTER);
+        text.scrollFactor.set();
+        add(text);
+        var hint = new FlxText(0, FlxG.height * 0.51, FlxG.width, "ENTER  Retry     |     ESC  Back", 20);
+        hint.setFormat(Paths.font("vcr.ttf"), 20, FlxColor.WHITE, CENTER);
+        hint.scrollFactor.set();
+        add(hint);
+    }
 
-		// FlxG.camera.followLerp = 1;
-		// FlxG.camera.focusOn(FlxPoint.get(FlxG.width / 2, FlxG.height / 2));
-		FlxG.camera.scroll.set();
-		FlxG.camera.target = null;
+    function createProp(spec:GameOverPropProfile):Void
+    {
+        if (spec.anchor == "gf" && !companionExists) return;
+        var sprite:FlxSprite = null;
+        try {
+            var x:Float = 0;
+            var y:Float = 0;
+            switch (spec.anchor) {
+                case "gf": x = companionX; y = companionY;
+                case "player":
+                    x = bf == null ? startX : bf.x;
+                    y = bf == null ? startY : bf.y;
+                default:
+            }
+            sprite = new FlxSprite(x + spec.offset[0], y + spec.offset[1]);
+            if (spec.animation != "" || spec.confirmAnimation != "") {
+                var frames = StageAssets.atlas(spec.image);
+                if (frames == null || frames.frames.length == 0) throw "Missing atlas";
+                sprite.frames = frames;
+                if (spec.animation != "") {
+                    sprite.animation.addByPrefix("initial", spec.animation, spec.fps, spec.loop);
+                    if (sprite.animation.getByName("initial") == null) throw "Missing animation: " + spec.animation;
+                }
+                if (spec.confirmAnimation != "") {
+                    sprite.animation.addByPrefix("confirm", spec.confirmAnimation, spec.fps, false);
+                    if (sprite.animation.getByName("confirm") == null)
+                        Logger.warn("Game over prop " + spec.id + " missing confirm animation");
+                }
+            } else {
+                sprite.loadGraphic(StageAssets.graphic(spec.image));
+            }
+            sprite.antialiasing = spec.antialiasing;
+            sprite.scale.set(spec.scale, spec.scale);
+            sprite.updateHitbox();
+            if (spec.anchor == "screen") sprite.scrollFactor.set();
+            sprite.visible = false;
+            sprite.active = false;
+            add(sprite);
+            loadedProps.push({spec: spec, sprite: sprite, shown: false});
+            propMap.set(spec.id, sprite);
+        } catch (e:Dynamic) {
+            if (sprite != null) sprite.destroy();
+            Logger.warn("Game over prop " + spec.id + ": " + e);
+        }
+    }
 
-		bf.playAnim('firstDeath');
+    public function getProp(id:String):FlxSprite
+        return propMap.get(id);
 
-		var randomCensor:Array<Int> = [];
-		randomCensor = [1, 3, 8, 13, 17, 21];
-		randomGameover = FlxG.random.int(1, 25, randomCensor);
-	}
+    function revealProps(frame:Int, force:Bool):Void
+    {
+        for (entry in loadedProps) {
+            if (entry.shown || (!force && frame < entry.spec.showFrame)) continue;
+            entry.shown = true;
+            var sprite = entry.sprite;
+            sprite.visible = true;
+            sprite.active = true;
+            if (sprite.animation.getByName("initial") != null) {
+                sprite.animation.play("initial", true);
+                sprite.centerOffsets();
+            }
+        }
+    }
 
-	var playingDeathSound:Bool = false;
+    function confirmProps():Void
+    {
+        for (entry in loadedProps) {
+            var sprite = entry.sprite;
+            if (sprite.animation.getByName("confirm") == null) continue;
+            entry.shown = true;
+            sprite.visible = true;
+            sprite.active = true;
+            sprite.animation.play("confirm", true);
+            sprite.centerOffsets();
+            sprite.x += entry.spec.confirmOffset[0];
+            sprite.y += entry.spec.confirmOffset[1];
+        }
+    }
 
-	override function update(elapsed:Float)
-	{
-		// makes the lerp non-dependant on the framerate
-		// FlxG.camera.followLerp = CoolUtil.camLerpShit(0.01);
+    function updateProps():Void
+    {
+        for (entry in loadedProps) {
+            var sprite = entry.sprite;
+            var anim = sprite.animation.curAnim;
+            if (entry.spec.hideOnFinish && sprite.visible && anim != null
+                && anim.name == "initial" && anim.finished) {
+                sprite.visible = false;
+                sprite.active = false;
+            }
+        }
+    }
 
-		super.update(elapsed);
+    /** Return the actually played animation or empty on a safe missing pose. */
+    function playDeathAnimation(preferred:String, fallback:String):String
+    {
+        if (bf == null || preferred == null || preferred == "") return "";
+        var name = preferred;
+        if (bf.animation.getByName(name) == null) {
+            Logger.warn("Game over: missing character animation " + name + " on " + daBf);
+            name = fallback;
+        }
+        if (name == "" || bf.animation.getByName(name) == null) return "";
+        bf.playAnim(name, true);
+        return name;
+    }
 
-		if (controls.ACCEPT)
-		{
-			endBullshit();
-		}
+    function updateFocus():Void
+    {
+        if (camFollow == null || bf == null) return;
+        var midpoint = bf.getGraphicMidpoint();
+        camFollow.setPosition(midpoint.x + profile.cameraOffset[0], midpoint.y + profile.cameraOffset[1]);
+        midpoint.put();
+    }
 
-		if (controls.BACK)
-		{
-			PlayState.deathCounter = 0;
-			PlayState.seenCutscene = false;
-			FlxG.sound.music.stop();
+    function followCharacter():Void
+    {
+        if (following || bf == null) return;
+        following = true;
+        updateFocus();
+        deathCamera.follow(camFollow, LOCKON, profile.cameraLerp);
+    }
 
-            if (PlayState.instance != null && PlayState.instance.chartTestMode)
-                PlayState.instance.returnToChartEditor();
-			else if (PlayState.isStoryMode)
-				FlxG.switchState(new StoryMenuState());
-			else
-				FlxG.switchState(new FreeplayState());
-		}
+    function startDeathLoop():Void
+    {
+        if (disposed || isEnding || phase != "intro") return;
+        phase = "loop";
+        followCharacter();
+        revealProps(0, true);
+        if (bf != null) bf.startedDeath = true;
+        loopName = playDeathAnimation(profile.loopAnimation, "deathLoop");
 
-		if (bf.animation.curAnim.name == 'firstDeath' && bf.animation.curAnim.curFrame == 12)
-		{
-			FlxG.camera.follow(camFollow, LOCKON, 0.01);
-		}
+        var voice:openfl.media.Sound = null;
+        if (profile.voiceClips.length > 0)
+            voice = GameOverAssets.audio(FlxG.random.getObject(profile.voiceClips), profile.audioLibrary, false);
+        var music = GameOverAssets.audio(profile.loopMusic, profile.audioLibrary, true);
+        if (music != null) {
+            try {
+                FlxG.sound.playMusic(music, voice == null ? profile.musicVolume
+                    : Math.min(profile.musicVolume, profile.voiceDuckVolume), true);
+                loopAudio = FlxG.sound.music;
+            } catch (e:Dynamic) {
+                Logger.warn("Game over could not start loop music: " + e);
+            }
+        }
+        if (voice != null) {
+            voiceAudio = playOneShot(voice, function() {
+                voiceAudio = null;
+                if (disposed || isEnding || loopAudio == null) return;
+                if (profile.voiceFadeDuration <= 0) loopAudio.volume = profile.musicVolume;
+                else loopAudio.fadeIn(profile.voiceFadeDuration, loopAudio.volume, profile.musicVolume);
+            });
+            if (voiceAudio == null && loopAudio != null) loopAudio.volume = profile.musicVolume;
+        }
+        Logger.info("Game over loop started");
+        notifyScripts("gameOverLoop");
+    }
 
-		switch (PlayState.storyWeek)
-		{
-			case 7:
-				if (bf.animation.curAnim.name == 'firstDeath' && bf.animation.curAnim.finished && !playingDeathSound)
-				{
-					playingDeathSound = true;
+    override function update(elapsed:Float):Void
+    {
+        if (disposed) return;
+        if (loopAudio != null && loopAudio.playing) Conductor.songPosition = loopAudio.time;
+        super.update(elapsed);
+        if (disposed || isEnding) return;
 
-					bf.startedDeath = true;
-					coolStartDeath(0.2);
+        if (controls.BACK) {
+            exitToMenu();
+            return;
+        }
+        if (controls.ACCEPT) {
+            retry();
+            return;
+        }
+        updateProps();
+        if (phase == "intro") {
+            deathAge += elapsed;
+            var anim = bf == null ? null : bf.animation.curAnim;
+            if (anim != null && anim.name == introName) {
+                if (anim.curFrame >= profile.cameraFollowFrame) followCharacter();
+                revealProps(anim.curFrame, false);
+            }
+            // >= handles skipped frames. A missing, looped or broken intro
+            // cannot strand the game over screen without the retry loop.
+            if (anim == null || anim.name != introName || anim.finished || deathAge >= profile.introTimeout)
+                startDeathLoop();
+        } else if (phase == "loop" && bf != null && loopName != "") {
+            var anim = bf.animation.curAnim;
+            if (anim != null && anim.name == loopName && anim.finished && !anim.looped)
+                bf.playAnim(loopName, true);
+        }
+    }
 
-					FlxG.sound.play(Paths.sound('jeffGameover/jeffGameover-' + randomGameover), 1, false, null, true, function()
-					{
-						if (!isEnding)
-							FlxG.sound.music.fadeIn(4, 0.2, 1);
-					});
-				}
-			default:
-				if (bf.animation.curAnim.name == 'firstDeath' && bf.animation.curAnim.curFrame == 35)
-				{
-					if (PlayState.curStage == "phillyStreets")
-						retryButton.visible = true;
-				}
+    function playOneShot(sound:openfl.media.Sound, onComplete:Void->Void):FlxSound
+    {
+        if (sound == null) return null;
+        try {
+            return FlxG.sound.play(sound, profile.sfxVolume, false, null, true, onComplete);
+        } catch (e:Dynamic) {
+            Logger.warn("Game over could not play sound: " + e);
+            return null;
+        }
+    }
 
-				if (bf.animation.curAnim.name == 'firstDeath' && bf.animation.curAnim.finished)
-				{
-					bf.startedDeath = true;
-					coolStartDeath();
-				}
-		}
+    function stopAudio():Void
+    {
+        if (voiceAudio != null) {
+            voiceAudio.onComplete = null;
+            voiceAudio.stop();
+            voiceAudio = null;
+        }
+        if (lossAudio != null) {
+            lossAudio.onComplete = null;
+            lossAudio.stop();
+            lossAudio = null;
+        }
+        if (loopAudio != null) {
+            if (loopAudio.fadeTween != null) loopAudio.fadeTween.cancel();
+            loopAudio.onComplete = null;
+            loopAudio.stop();
+            loopAudio = null;
+        }
+        if (confirmAudio != null) {
+            confirmAudio.onComplete = null;
+            confirmAudio.stop();
+            confirmAudio = null;
+        }
+    }
 
-		if (FlxG.sound.music.playing)
-		{
-			Conductor.songPosition = FlxG.sound.music.time;
-		}
-	}
+    public function retry():Void
+    {
+        if (disposed || isEnding) return;
+        isEnding = true;
+        phase = "confirm";
+        followCharacter();
+        playDeathAnimation(profile.confirmAnimation, "deathConfirm");
+        confirmProps();
+        stopAudio();
+        var sound = GameOverAssets.audio(profile.confirmSound, profile.audioLibrary, true);
+        confirmAudio = playOneShot(sound, function() { confirmAudio = null; });
+        Logger.info("Game over retry requested");
+        notifyScripts("gameOverConfirm");
 
-	private function coolStartDeath(?vol:Float = 1):Void
-	{
-		if (!isEnding) {
-			if (PlayState.curStage == "phillyStreets" || PlayState.curStage == "phillyBlazin") {
-			    FlxG.sound.playMusic(Paths.music('gameOver-pico', "weekend1"), vol);
-			} else {
-				FlxG.sound.playMusic(Paths.music('gameOver' + stageSuffix), vol);
-			}
-		}
-	}
+        if (profile.retryDelay <= 0) fadeForRetry();
+        else retryTimer = new FlxTimer().start(profile.retryDelay, function(_) fadeForRetry());
+    }
 
-	override function beatHit()
-	{
-		super.beatHit();
+    function fadeForRetry():Void
+    {
+        if (disposed || phase != "confirm") return;
+        phase = "leaving";
+        if (profile.fadeDuration <= 0) restartSong();
+        else deathCamera.fade(FlxColor.BLACK, profile.fadeDuration, false, restartSong, true);
+    }
 
-		FlxG.log.add('beat');
-	}
+    function restartSong():Void
+    {
+        if (disposed || phase != "leaving" || FlxG.state != game) return;
+        var next = game != null && game.chartTestMode ? game.newChartTest() : new PlayState();
+        LoadingState.loadAndSwitchState(next, false, true);
+    }
 
-	var isEnding:Bool = false;
+    public function exitToMenu():Void
+    {
+        if (disposed || isEnding) return;
+        isEnding = true;
+        phase = "leaving";
+        stopAudio();
+        PlayState.deathCounter = 0;
+        PlayState.seenCutscene = false;
+        Logger.info("Game over exit requested");
+        notifyScripts("gameOverExit");
+        if (game != null && game.chartTestMode) game.returnToChartEditor();
+        else if (PlayState.isStoryMode) StateTransition.switchTo(new StoryMenuState());
+        else StateTransition.switchTo(new FreeplayState());
+    }
 
-	function endBullshit():Void
-	{
-		if (!isEnding)
-		{
-			isEnding = true;
-			bf.playAnim('deathConfirm', true);
+    // Compatibility with the former method name.
+    public function endBullshit():Void
+        retry();
 
-			if (PlayState.curStage == "phillyStreets"){
-				retryButton.visible = true;
-				retryButton.animation.play("confirm", true);
-				retryButton.centerOffsets();
-				retryButton.x += 15;
-			}
+    function notifyScripts(name:String):Void
+    {
+        #if sys
+        if (game != null) game.callOnScripts(name, [this]);
+        if (scriptSubstate != null) scriptSubstate.callFunction(name, [this]);
+        #end
+    }
 
-			FlxG.sound.music.stop();
-			if (PlayState.curStage == "phillyStreets" || PlayState.curStage == "phillyBlazin") {
-			    FlxG.sound.play(Paths.music('gameOverEnd-pico', 'weekend1'));
-			} else {
-				FlxG.sound.play(Paths.music('gameOverEnd' + stageSuffix));
-			}
+    override function destroy():Void
+    {
+        disposed = true;
+        if (retryTimer != null) {
+            retryTimer.cancel();
+            retryTimer = null;
+        }
+        stopAudio();
+        propMap.clear();
+        loadedProps = [];
+        super.destroy();
+    }
+}
 
-			new FlxTimer().start(0.7, function(tmr:FlxTimer)
-			{
-				FlxG.camera.fade(FlxColor.BLACK, 2, false, function()
-				{
-					var game = PlayState.instance;
-                    var next = game != null && game.chartTestMode ? game.newChartTest() : new PlayState();
-                    LoadingState.loadAndSwitchState(next, false, true);
-				});
-			});
-		}
-	}
+private typedef DeathProp = {
+    var spec:GameOverPropProfile;
+    var sprite:FlxSprite;
+    var shown:Bool;
 }

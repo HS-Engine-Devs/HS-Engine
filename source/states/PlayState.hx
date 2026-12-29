@@ -1522,7 +1522,7 @@ class PlayState extends MusicBeatState
 		// cameras = [FlxG.cameras.list[1]];
 		startingSong = true;
 
-		if (isStoryMode && !seenCutscene)
+		if (storyCutscenesEnabled() && !seenCutscene)
 		{
 			switch (curSong.toLowerCase())
 			{
@@ -1999,10 +1999,15 @@ class PlayState extends MusicBeatState
         cutsceneManager.start();
     }
 
+    /** Cutscenes belong to a real Story Mode playthrough, never Freeplay
+        or a chart-editor attempt (even after disabling chart test mode). */
+    inline function storyCutscenesEnabled():Bool
+        return isStoryMode && !startedInChartEditor && !isChartSeeking && !destroyingPlayState;
+
     /** Request a local intro/outro MP4. True means the continuation is owned
         by this request, including the fallback if the video is unavailable. */
     public function startVideo(name:String, ?library:String):Bool {
-        if (isChartSeeking || startedInChartEditor || destroyingPlayState) return false;
+        if (!storyCutscenesEnabled()) return false;
         if (!endingSong && (startedCountdown || countdownPrepared)) {
             Logger.warn("Video cutscene ignored during gameplay: " + name);
             return false;
@@ -2012,7 +2017,7 @@ class PlayState extends MusicBeatState
     }
 
     function requestVideo(name:String, continuation:Void->Void, ?library:String):Bool {
-        if (destroyingPlayState || videoSession != null) return false;
+        if (!storyCutscenesEnabled() || videoSession != null) return false;
         videoSession = new CutsceneSession(name, continuation);
         videoLibrary = library;
         videoLaunched = false;
@@ -4028,7 +4033,7 @@ class PlayState extends MusicBeatState
         if (runVideo) return;
         var allowDefaultRoute = isStoryMode
             ? (storyPlaylist.length <= 1 ? goToStory : goToGame) : goToFreeplay;
-        if (playEndVideo && !startedInChartEditor && allowDefaultRoute) {
+        if (playEndVideo && storyCutscenesEnabled() && allowDefaultRoute) {
             var outro = switch (SONG.song.toLowerCase()) {
                 case "2hot": "2hotCutscene";
                 case "blazin": "blazinCutscene";
