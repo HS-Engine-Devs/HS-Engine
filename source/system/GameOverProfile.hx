@@ -46,6 +46,7 @@ class GameOverProfile
                 p.confirmSound += "-pixel";
             case "phillyStreets" | "phillyBlazin":
                 p.character = stage == "phillyBlazin" ? "pico-blazin" : "pico-playable";
+                p.cameraOffset = stage == "phillyBlazin" ? [0.0, 120.0] : [-120.0, 0.0];
                 p.audioLibrary = "weekend1";
                 p.lossSound = "fnf_loss_sfx-pico-gutpunch";
                 p.loopMusic = "gameOver-pico";
