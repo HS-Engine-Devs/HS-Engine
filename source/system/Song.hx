@@ -26,6 +26,7 @@ typedef SwagSong =
 	var player2:String;
 	var ?gfVersion:String;
 	var ?stage:String;
+    var ?noteSkin:String;
 	var validScore:Bool;
 }
 

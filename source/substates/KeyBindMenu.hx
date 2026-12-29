@@ -9,7 +9,7 @@ import flixel.input.keyboard.FlxKey;
 import flixel.text.FlxText;
 import flixel.util.FlxColor;
 import game.OptionValueAlphabet;
-import system.StageAssets;
+import game.NoteSkin;
 import system.KeyBindRules;
 
 using StringTools;
@@ -38,8 +38,7 @@ class KeyBindMenu extends FlxSubState
     var resetKey:String = "R";
 
     var atlas:FlxAtlasFrames;
-    var noteAtlas:FlxAtlasFrames;
-    static var notePrefixes:Array<String> = ["purple0", "blue0", "green0", "red0"];
+    var menuSkin:NoteSkin;
     var boldGlyphs:Map<String, FlxFrame>;
     var regularGlyphs:Map<String, FlxFrame>;
     var cards:Array<BindCard> = [];
@@ -72,7 +71,7 @@ class KeyBindMenu extends FlxSubState
         refreshCards();
         highlight.x = highlightTarget;
         if (hasChanges()) showNotice("Invalid or conflicting saved bindings were repaired. BACKSPACE to save.", WAITING, 4);
-        if (noteAtlas == null) showNotice("NOTE_assets PNG/XML missing or invalid. Check the noteskin.", ERROR, 5);
+        if (menuSkin == null) showNotice("Noteskin PNG/XML missing or invalid.", ERROR, 5);
         Logger.info("Controls menu opened: " + keys.join("-"));
     }
 
@@ -117,43 +116,6 @@ class KeyBindMenu extends FlxSubState
     inline function centerLabel(label:OptionValueAlphabet, cx:Float, cy:Float):Void
         label.setPosition(cx - label.contentWidth / 2, cy - label.contentHeight / 2);
 
-    static function hasPrefix(frames:FlxAtlasFrames, prefix:String):Bool
-    {
-        if (frames == null) return false;
-        for (frame in frames.frames)
-            if (frame.name != null && frame.name.startsWith(prefix)) return true;
-        return false;
-    }
-
-    function loadNoteAtlas():FlxAtlasFrames
-    {
-        // Options may be opened before any song has selected an asset library.
-        // Resolve the complete PNG/XML pair (including mods and shared assets)
-        // instead of relying on the current stage's library.
-        for (key in ["NOTE_assets", "shared:NOTE_assets", "preload:NOTE_assets"]) {
-            try {
-                var frames = StageAssets.atlas(key);
-                var usable = frames != null;
-                for (i in 0...4) {
-                    var direction = KeyBindRules.directions[i];
-                    if (!hasPrefix(frames, notePrefixes[i]) && !hasPrefix(frames, "arrow" + direction))
-                        usable = false;
-                    if (!hasPrefix(frames, direction.toLowerCase() + " confirm"))
-                        usable = false;
-                }
-                if (usable) {
-                    Logger.info("Controls noteskin loaded: " + key);
-                    return frames;
-                }
-                Logger.warn("Controls noteskin has missing arrow frames: " + key);
-            } catch (error:Dynamic) {
-                Logger.warn("Controls noteskin " + key + ": " + error);
-            }
-        }
-        Logger.error("Controls could not load NOTE_assets from mods or base asset libraries.");
-        return null;
-    }
-
     function buildUI():Void
     {
         var w = FlxG.width;
@@ -184,7 +146,8 @@ class KeyBindMenu extends FlxSubState
         highlight = rect(startX - 4, cardTop - 4, cardWidth + 8, cardHeight + 8, ACCENT);
         highlight.alpha = 0.9;
 
-        noteAtlas = loadNoteAtlas();
+        menuSkin = NoteSkin.modDefault();
+        if (menuSkin == null) menuSkin = NoteSkin.stock();
         for (i in 0...4) {
             var x = startX + i * (cardWidth + gap);
             var cx = x + cardWidth / 2;
@@ -195,14 +158,8 @@ class KeyBindMenu extends FlxSubState
 
             var arrow = new FlxSprite();
             var idle = "noteIdle";
-            if (noteAtlas != null) {
-                arrow.frames = noteAtlas;
-                arrow.antialiasing = true;
-                var dir = KeyBindRules.directions[i];
-                // Same prefixes as gameplay Note and StrumVisuals.
-                var idlePrefix = hasPrefix(noteAtlas, notePrefixes[i]) ? notePrefixes[i] : "arrow" + dir;
-                arrow.animation.addByPrefix(idle, idlePrefix, 24, false);
-                arrow.animation.addByPrefix("confirm", dir.toLowerCase() + " confirm", 24, false);
+            if (menuSkin != null) {
+                menuSkin.defineStrum(arrow, i);
                 arrow.animation.play(idle, true);
                 var size = Math.min(110, Math.min(cardWidth * 0.55, cardHeight * 0.35));
                 var frame = arrow.frame;
@@ -210,14 +167,8 @@ class KeyBindMenu extends FlxSubState
                     var fit = size / Math.max(1, Math.max(frame.frame.width, frame.frame.height));
                     arrow.scale.set(fit, fit);
                     arrow.updateHitbox();
-                } else {
-                    arrow.visible = false;
-                    Logger.warn("Controls could not display arrow: " + dir);
-                }
-            } else {
-                // Don't show the tiny default Flixel graphic if the atlas is absent.
-                arrow.visible = false;
-            }
+                } else arrow.visible = false;
+            } else arrow.visible = false;
             fixed(arrow);
 
             var value = alphabet("", cardWidth - 48, 44, false);

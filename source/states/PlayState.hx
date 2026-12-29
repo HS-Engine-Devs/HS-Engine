@@ -202,6 +202,27 @@ class PlayState extends MusicBeatState
 
 	public var notes:FlxTypedGroup<Note>;
 	public var unspawnNotes:Array<Note> = [];
+    public var noteSkin(default, null):game.NoteSkin;
+    var initialNoteSkin:game.NoteSkin;
+
+    /** HScript and chart events use one visual-only API. */
+    public function changeNoteSkin(id:String):Bool {
+        var next:game.NoteSkin = null;
+        if (game.NoteSkin.isReset(id)) next = initialNoteSkin;
+        else if (!game.NoteSkin.isVanilla(id)) {
+            next = game.NoteSkin.load(id);
+            if (next == null) return false;
+        }
+        if (noteSkin == next) return true;
+        noteSkin = next;
+        if (strumLineNotes != null) strumLineNotes.forEach(function(spr:FlxSprite) {
+            StrumVisuals.applySkin(spr, spr.ID, curStage, noteSkin);
+        });
+        if (notes != null) notes.forEachAlive(function(note:Note) note.applyNoteSkin(noteSkin));
+        // Pending notes are updated as they spawn, not all at once.
+        Logger.info("Noteskin changed: " + (noteSkin == null ? "vanilla" : noteSkin.id));
+        return true;
+    }
 
 	public var strumLine:FlxSprite;
 	public var curSection:Int = 0;
@@ -1712,6 +1733,7 @@ class PlayState extends MusicBeatState
 		variables.set("curStage", curStage);
 
 		variables.set("this", this);
+        variables.set("changeNoteSkin", function(id:String):Bool return changeNoteSkin(id));
 
 		variables.set("inCutscene", inCutscene);
 		variables.set("curBeat", curBeat);
@@ -2645,7 +2667,7 @@ class PlayState extends MusicBeatState
     /** Old screen flashes/shakes are not replayed at full duration. If one
         overlaps the destination, schedule only the remaining visible duration. */
     private function rememberSeekCameraEffect(event:ChartEvent):Void {
-        var kind = event.event.toLowerCase();
+        var kind = StringTools.trim(event.event).toLowerCase();
         var duration = Std.parseFloat(kind == "flash" ? event.variable1 : event.variable2);
         var remaining = duration - (chartSeekTarget - event.strumtime) / 1000;
         if (Math.isNaN(remaining) || remaining <= 0) return;
@@ -2790,6 +2812,12 @@ class PlayState extends MusicBeatState
 	private function generateSong(dataPath:String):Void
 	{
 		var songData = SONG;
+        initialNoteSkin = game.NoteSkin.forSong(songData);
+        noteSkin = initialNoteSkin;
+        // Parse and load event atlases during loading, not on the beat.
+        for (event in songEvents) if (game.NoteSkin.isChangeEvent(event.event)
+            && !game.NoteSkin.isReset(event.variable1) && !game.NoteSkin.isVanilla(event.variable1))
+            game.NoteSkin.load(event.variable1);
         initializeNativeNoteActions();
 		Conductor.changeBPM(songData.bpm);
 
@@ -2847,7 +2875,7 @@ class PlayState extends MusicBeatState
 				else
 					oldNote = null;
 
-				var swagNote:Note = new Note(daStrumTime, daNoteData, oldNote, false, noteType);
+				var swagNote:Note = new Note(daStrumTime, daNoteData, oldNote, false, noteType, curStage, null, null, noteSkin);
                 if (resolveCombatNoteType(noteType) != null) {
                     combatHeads++;
                     combatKinds.set(noteType, true);
@@ -2868,7 +2896,7 @@ class PlayState extends MusicBeatState
 
 					var segmentTime = SustainMath.time(daStrumTime, susNote + 1, Conductor.stepCrochet, swagNote.sustainLength);
 					var segmentSpacing = segmentTime - oldNote.strumTime;
-					var sustainNote:Note = new Note(segmentTime, daNoteData, oldNote, true, noteType, curStage, segmentSpacing, SONG.speed);
+					var sustainNote:Note = new Note(segmentTime, daNoteData, oldNote, true, noteType, curStage, segmentSpacing, SONG.speed, noteSkin);
 					sustainNote.scrollFactor.set();
 					unspawnNotes.push(sustainNote);
 
@@ -2938,7 +2966,7 @@ class PlayState extends MusicBeatState
 		for (i in 0...4)
 		{
 			// FlxG.log.add(i);
-			var babyArrow:FlxSprite = StrumVisuals.create(strumLineX, strumLineY, i, curStage);
+			var babyArrow:FlxSprite = StrumVisuals.create(strumLineX, strumLineY, i, curStage, noteSkin);
 
 			#if sys
 		    setOnScripts("babyArrow", babyArrow);
@@ -2981,12 +3009,14 @@ class PlayState extends MusicBeatState
 
 			playerStrums.forEach(function(spr:FlxSprite)
 			{
-				spr.centerOffsets();
+				if (noteSkin != null) StrumVisuals.align(spr, curStage, noteSkin);
+                else spr.centerOffsets();
 			});
 
 			dadStrums.forEach(function(spr:FlxSprite)
 			{
-				spr.centerOffsets();
+				if (noteSkin != null) StrumVisuals.align(spr, curStage, noteSkin);
+                else spr.centerOffsets();
 			});
 
 			strumLineNotes.add(babyArrow);
@@ -3473,6 +3503,7 @@ class PlayState extends MusicBeatState
 			while (unspawnNotes.length > 0 && unspawnNotes[0].strumTime - Conductor.songPosition < time)
 			{
 				var dunceNote:Note = unspawnNotes[0];
+                dunceNote.applyNoteSkin(noteSkin);
 				notes.add(dunceNote);
 
 				var index:Int = unspawnNotes.indexOf(dunceNote);
@@ -3544,9 +3575,24 @@ class PlayState extends MusicBeatState
 				var center:Float = strumY + Note.swagWidth / 2;
 				var isEnd = daNote.isSustainNote && daNote.animation.curAnim != null && daNote.animation.curAnim.name.endsWith('end');
 				daNote.y = SustainMath.noteY(strumY, Conductor.songPosition, daNote.strumTime, roundedSpeed,
-					Config.downScroll, daNote.isSustainNote, isEnd, SONG.bpm, curStage.startsWith('school'), Note.swagWidth);
+					Config.downScroll, daNote.isSustainNote, isEnd, SONG.bpm, daNote.usesPixelArt(), Note.swagWidth);
 
-				if (Config.downScroll) {
+                if (daNote.noteSkin != null && daNote.isSustainNote) {
+                    daNote.fitSkinSustain(roundedSpeed);
+                    var endY = center + (Config.downScroll ? 1 : -1)
+                        * 0.45 * (Conductor.songPosition - daNote.strumTime) * roundedSpeed;
+                    // Each tick covers [previous tick, this tick], including the last partial step.
+                    daNote.y = Config.downScroll ? endY : endY - daNote.height;
+                    var clipAllowed = (daNote.mustPress || !daNote.ignoreNote)
+                        && (!daNote.mustPress || daNote.wasGoodHit || (daNote.prevNote.wasGoodHit && !daNote.canBeHit));
+                    if (clipAllowed) {
+                        var remaining = Config.downScroll ? center - daNote.y : daNote.y + daNote.height - center;
+                        var rows = Math.max(0.001, Math.min(daNote.frameHeight, remaining / daNote.scale.y));
+                        if (rows < daNote.frameHeight)
+                            daNote.clipRect = new FlxRect(0, daNote.frameHeight - rows, daNote.frameWidth, rows);
+                        else if (daNote.clipRect != null) daNote.clipRect = null;
+                    } else if (daNote.clipRect != null) daNote.clipRect = null;
+                } else if (Config.downScroll) {
 					if (daNote.isSustainNote) {
 
 						if(daNote.mustPress || !daNote.ignoreNote)
@@ -3715,6 +3761,8 @@ class PlayState extends MusicBeatState
 			endSong();
 		#end
 
+        if (noteSkin != null && strumLineNotes != null)
+            strumLineNotes.forEach(function(spr:FlxSprite) StrumVisuals.align(spr, curStage, noteSkin));
         if (generatedMusic && !paused) updateCameraMotion(elapsed);
 
 		#if sys
@@ -3756,6 +3804,8 @@ class PlayState extends MusicBeatState
             case "camera focus":
                 setCameraFocus(event.variable1);
 
+			case "change noteskin" | "change-noteskin" | "changenoteskin":
+                changeNoteSkin(event.variable1);
 			case "change character":
 				var target = event.variable1;
 				var charName = event.variable2;

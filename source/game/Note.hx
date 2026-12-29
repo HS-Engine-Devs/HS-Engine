@@ -39,13 +39,26 @@ class Note extends FlxSprite
 
 	public var belongsToSection:Int = 0;
 
+    public var noteSkin(default, null):NoteSkin;
+    public var hasTypeVisual(default, null):Bool = false;
+    var noteStage:String;
+    var sustainStretch:Float = 1;
+    var sustainSpacing:Float = 0;
+    var sustainSpeed:Float = 1;
+    var segmentDuration:Float = 0;
+
+    public static function clearTypeCache():Void noteJsonMap = new Map();
+
+    public function usesPixelArt():Bool
+        return noteSkin == null && !hasTypeVisual && noteStage != null && noteStage.startsWith("school");
+
 	public static var swagWidth:Float = 160 * 0.7;
 	public static var PURP_NOTE:Int = 0;
 	public static var GREEN_NOTE:Int = 2;
 	public static var BLUE_NOTE:Int = 1;
 	public static var RED_NOTE:Int = 3;
 
-	public function new(strumTime:Float, noteData:Int, ?prevNote:Note, ?sustainNote:Bool = false, ?noteType:String = "", ?visualStage:String, ?visualStepMs:Float, ?visualSpeed:Float)
+	public function new(strumTime:Float, noteData:Int, ?prevNote:Note, ?sustainNote:Bool = false, ?noteType:String = "", ?visualStage:String, ?visualStepMs:Float, ?visualSpeed:Float, ?skin:NoteSkin)
 	{
 		super();
 
@@ -56,7 +69,7 @@ class Note extends FlxSprite
 		isSustainNote = sustainNote;
 		this.noteType = noteType;
         // An editor preview can choose a note skin without mutating PlayState globals.
-        var noteStage = visualStage == null ? PlayState.curStage : visualStage;
+        noteStage = visualStage == null ? PlayState.curStage : visualStage;
 
 		x += (Config.middleScroll ? -278 : 48) + 50;
 		// MAKE SURE ITS DEFINITELY OFF SCREEN?
@@ -64,6 +77,7 @@ class Note extends FlxSprite
 		this.strumTime = strumTime;
 
 		this.noteData = noteData;
+        if (isSustainNote && prevNote != this) segmentDuration = Math.max(0, strumTime - prevNote.strumTime);
 
 		if (noteData != -1) {
 			if (isSustainNote && !prevNote.isSustainNote) {
@@ -79,6 +93,7 @@ class Note extends FlxSprite
 
 		var noteJson = noteJsonMap.get(noteType);
 		if (noteJson != null) {
+            hasTypeVisual = true;
 			var spriteAntialiasing:Bool = true;
 			var spriteScale:Float = 0;
 			// Visual-only skins must not silently disable engine-owned combat notes.
@@ -118,60 +133,10 @@ class Note extends FlxSprite
 
 			if (isSustainNote && noteJson.alpha != null)
 				alpha = noteJson.alpha;
-		} else {
-		    var daStage:String = noteStage;
-
-		    switch (daStage)
-		    {
-		    	case 'school' | 'schoolEvil':
-		    		loadGraphic(Paths.image('weeb/pixelUI/arrows-pixels'), true, 17, 17);
-
-		    		animation.add('greenScroll', [6]);
-		    		animation.add('redScroll', [7]);
-		    		animation.add('blueScroll', [5]);
-		    		animation.add('purpleScroll', [4]);
-
-		    		if (isSustainNote)
-		    		{
-		    			loadGraphic(Paths.image('weeb/pixelUI/arrowEnds'), true, 7, 6);
-
-		    			animation.add('purpleholdend', [4]);
-		    			animation.add('greenholdend', [6]);
-		    			animation.add('redholdend', [7]);
-		    			animation.add('blueholdend', [5]);
-    
-		    			animation.add('purplehold', [0]);
-		    			animation.add('greenhold', [2]);
-		    			animation.add('redhold', [3]);
-		    			animation.add('bluehold', [1]);
-		    		}
-
-		    		originalHeightForCalcs = height;
-		    		setGraphicSize(Std.int(width * PlayState.daPixelZoom));
-		    		updateHitbox();
-		    	default:
-		    		frames = Paths.getSparrowAtlas('NOTE_assets');
-
-		    		animation.addByPrefix('greenScroll', 'green0');
-		    		animation.addByPrefix('redScroll', 'red0');
-		    		animation.addByPrefix('blueScroll', 'blue0');
-		    		animation.addByPrefix('purpleScroll', 'purple0');
-
-		    		animation.addByPrefix('purpleholdend', 'pruple end hold');
-		    		animation.addByPrefix('greenholdend', 'green hold end');
-		    		animation.addByPrefix('redholdend', 'red hold end');
-		    		animation.addByPrefix('blueholdend', 'blue hold end');
-
-		    		animation.addByPrefix('purplehold', 'purple hold piece');
-		    		animation.addByPrefix('greenhold', 'green hold piece');
-		    		animation.addByPrefix('redhold', 'red hold piece');
-		    		animation.addByPrefix('bluehold', 'blue hold piece');
-
-		    		setGraphicSize(Std.int(width * 0.7));
-				    updateHitbox();
-		    		antialiasing = true;
-		    }
-		}
+        } else {
+            noteSkin = skin;
+            installVisual(skin);
+        }
 
 		switch (noteData)
 		{
@@ -216,8 +181,8 @@ class Note extends FlxSprite
 
 			offsetX -= width / 2;
 
-			if (noteStage != null && noteStage.startsWith('school'))
-				offsetX += 30;
+			if (noteSkin == null && noteStage != null && noteStage.startsWith("school"))
+                offsetX += 30;
 
 			if (prevNote.isSustainNote)
 			{
@@ -235,32 +200,159 @@ class Note extends FlxSprite
 
 				var stepMs = visualStepMs == null ? Conductor.stepCrochet : visualStepMs;
 				var scrollSpeed = visualSpeed == null ? PlayState.SONG.speed : visualSpeed;
-				prevNote.scale.y *= stepMs / 100 * 1.5 * scrollSpeed;
-				prevNote.updateHitbox();
+				prevNote.sustainSpacing = stepMs;
+                prevNote.sustainSpeed = scrollSpeed;
+                prevNote.sustainStretch = stepMs / 100 * 1.5 * scrollSpeed;
+                prevNote.stretchBody();
+                prevNote.updateHitbox();
+                if (prevNote.noteSkin != null) prevNote.alignSkin();
 				// prevNote.setGraphicSize();
 			}
 		} else if(!isSustainNote) {
 			earlyHitMult = 1;
 		}
-		x += offsetX;
+        if (noteSkin != null) alignSkin();
+        x += offsetX;
 	}
 
-	public function loadNoteJson(noteType:String):Void {
-		#if sys
-		if (!noteJsonMap.exists(noteType)) {
-			if (ModPaths.exists(ModPaths.data("notes/" + noteType))) {
-				var jsonContent = ModPaths.readContent(ModPaths.data("notes/" + noteType));
-				var parsedJson = haxe.Json.parse(jsonContent);
-				if (parsedJson != null) {
-					noteJsonMap.set(noteType, parsedJson);
-					Logger.log("noteJson for " + noteType + " loaded successfully.");
-				} else {
-					Logger.log("Error: noteJson for " + noteType + " is null after parsing.");
-				}
-			}
-		}
-		#end
-	}
+    function installVisual(skin:NoteSkin):Void {
+        scale.set(1, 1);
+        originalHeightForCalcs = 6;
+        if (skin != null) {
+            skin.defineNote(this);
+            return;
+        }
+        var daStage:String = noteStage;
+
+		    switch (daStage)
+		    {
+		    	case 'school' | 'schoolEvil':
+                    antialiasing = false;
+		    		loadGraphic(Paths.image('weeb/pixelUI/arrows-pixels'), true, 17, 17);
+
+		    		animation.add('greenScroll', [6]);
+		    		animation.add('redScroll', [7]);
+		    		animation.add('blueScroll', [5]);
+		    		animation.add('purpleScroll', [4]);
+
+		    		if (isSustainNote)
+		    		{
+		    			loadGraphic(Paths.image('weeb/pixelUI/arrowEnds'), true, 7, 6);
+
+		    			animation.add('purpleholdend', [4]);
+		    			animation.add('greenholdend', [6]);
+		    			animation.add('redholdend', [7]);
+		    			animation.add('blueholdend', [5]);
+    
+		    			animation.add('purplehold', [0]);
+		    			animation.add('greenhold', [2]);
+		    			animation.add('redhold', [3]);
+		    			animation.add('bluehold', [1]);
+		    		}
+
+		    		originalHeightForCalcs = height;
+		    		setGraphicSize(Std.int(width * PlayState.daPixelZoom));
+		    		updateHitbox();
+		    	default:
+		    		var stock = NoteSkin.stock();
+                    frames = stock != null ? stock.atlas : Paths.getSparrowAtlas('NOTE_assets');
+
+		    		animation.addByPrefix('greenScroll', 'green0');
+		    		animation.addByPrefix('redScroll', 'red0');
+		    		animation.addByPrefix('blueScroll', 'blue0');
+		    		animation.addByPrefix('purpleScroll', 'purple0');
+
+		    		animation.addByPrefix('purpleholdend', 'pruple end hold');
+		    		animation.addByPrefix('greenholdend', 'green hold end');
+		    		animation.addByPrefix('redholdend', 'red hold end');
+		    		animation.addByPrefix('blueholdend', 'blue hold end');
+
+		    		animation.addByPrefix('purplehold', 'purple hold piece');
+		    		animation.addByPrefix('greenhold', 'green hold piece');
+		    		animation.addByPrefix('redhold', 'red hold piece');
+		    		animation.addByPrefix('bluehold', 'blue hold piece');
+
+		    		setGraphicSize(Std.int(width * 0.7));
+				    updateHitbox();
+		    		antialiasing = true;
+		    }
+    }
+
+    function stretchBody():Void {
+        if (noteSkin != null && sustainSpacing > 0) {
+            // A custom atlas can contain arbitrarily tall or short ribbon frames.
+            // Match the distance between chart ticks, not the original atlas size.
+            scale.y = Math.max(0.001, 0.45 * sustainSpacing * sustainSpeed / Math.max(1, frameHeight));
+        } else {
+            scale.y *= sustainStretch;
+        }
+    }
+
+    /** Fit each custom sustain tick to the preceding time interval. */
+    public function fitSkinSustain(speed:Float):Void {
+        if (noteSkin == null || !isSustainNote || segmentDuration <= 0) return;
+        var target = Math.max(0.001, 0.45 * segmentDuration * speed / Math.max(1, frameHeight));
+        if (Math.abs(scale.y - target) > 0.00001) {
+            scale.y = target;
+            alignSkin();
+        }
+    }
+
+    function alignSkin():Void {
+        updateHitbox();
+        offsetX = (swagWidth - width) / 2;
+        offsetY = isSustainNote ? 0 : (swagWidth - height) / 2;
+    }
+
+    /** Reload only visuals, preserving hit flags, type, time, and sustain links. */
+    public function applyNoteSkin(skin:NoteSkin):Void {
+        if (hasTypeVisual || noteSkin == skin) return;
+        var anim = animation.curAnim == null ? colorsForLane() + "Scroll" : animation.curAnim.name;
+        var wasFlipped = flipY;
+        var oldAlpha = alpha;
+        var oldColor = color;
+        var oldX = x;
+        var oldY = y;
+        var oldOffsetX = offsetX;
+        var oldOffsetY = offsetY;
+        clipRect = null;
+        noteSkin = skin;
+        installVisual(skin);
+        animation.play(anim, true);
+        if (isSustainNote && !anim.endsWith("end")) stretchBody();
+        updateHitbox();
+        offsetX = 0;
+        offsetY = 0;
+        if (skin != null) alignSkin();
+        else if (isSustainNote && usesPixelArt()) offsetX = 30;
+        flipY = wasFlipped;
+        alpha = oldAlpha;
+        color = oldColor;
+        x = oldX - oldOffsetX + offsetX;
+        y = oldY - oldOffsetY + offsetY;
+    }
+
+    function colorsForLane():String return NoteSkin.colors[Std.int(Math.abs(noteData)) % 4];
+
+    public function loadNoteJson(noteType:String):Void {
+        if (noteType == null || noteType == "" || noteJsonMap.exists(noteType)) return;
+        // A noteskin JSON has noteAnims/strumAnims, never legacy animations.
+        // Cache misses too, so normal notes do not look up JSON every frame.
+        noteJsonMap.set(noteType, null);
+        if (!system.AssetCatalog.validRelative(noteType)) return;
+        try {
+            var path = system.AssetCatalog.dataPath("notes/" + noteType + ".json", true);
+            if (path == null) return;
+            var parsed:Dynamic = haxe.Json.parse(system.AssetCatalog.readText(path));
+            if (parsed != null && Reflect.field(parsed, "animations") != null
+                && Reflect.field(parsed, "noteAnims") == null && Reflect.field(parsed, "strumAnims") == null) {
+                noteJsonMap.set(noteType, cast parsed);
+                Logger.log("Note type visual loaded: " + noteType);
+            }
+        } catch (e:Dynamic) {
+            Logger.warn("Note type " + noteType + ": " + e);
+        }
+    }
 
 	override function update(elapsed:Float)
 	{

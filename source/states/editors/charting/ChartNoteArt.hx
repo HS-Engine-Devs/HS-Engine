@@ -1,6 +1,7 @@
 package states.editors.charting;
 
 import game.Note;
+import game.NoteSkin;
 import flixel.FlxSprite;
 import system.Song.SwagSong;
 import openfl.display.BitmapData;
@@ -12,6 +13,7 @@ class ChartNoteArt {
     var templates:Map<String, Note> = new Map();
     var holdTemplates:Map<String, Note> = new Map();
     var skinStage:String;
+    var noteSkin:NoteSkin;
     // One small transparent-padded cap animation per skin/direction. Its frame
     // index encodes how much of the head-facing side has been consumed.
     var previewCapIndices:haxe.ds.ObjectMap<FlxSprite, Int> = new haxe.ds.ObjectMap();
@@ -22,8 +24,9 @@ class ChartNoteArt {
     var stepMs:Float;
     var scrollSpeed:Float;
 
-    public function new(?stage:String, stepMs:Float = 150, scrollSpeed:Float = 1) {
+    public function new(?stage:String, stepMs:Float = 150, scrollSpeed:Float = 1, ?skin:NoteSkin) {
         skinStage = stage;
+        noteSkin = skin;
         this.stepMs = stepMs;
         this.scrollSpeed = scrollSpeed;
     }
@@ -42,11 +45,11 @@ class ChartNoteArt {
         var template = templates.get(key);
         if (template == null) {
             try {
-                template = new Note(0, lane, null, false, type, skinStage);
+                template = new Note(0, lane, null, false, type, skinStage, null, null, noteSkin);
             } catch (e:Dynamic) {
                 if (type == "") throw e;
                 // Keep the chart's custom type, but show default art if its assets are missing.
-                template = new Note(0, lane, null, false, "", skinStage);
+                template = new Note(0, lane, null, false, "", skinStage, null, null, noteSkin);
             }
             templates.set(key, template);
         }
@@ -64,8 +67,8 @@ class ChartNoteArt {
             var body:Note = null;
             var cap:Note = null;
             try {
-                body = new Note(stepMs, lane, head, true, head.noteType, skinStage, stepMs, scrollSpeed);
-                cap = new Note(stepMs * 2, lane, body, true, head.noteType, skinStage, stepMs, scrollSpeed);
+                body = new Note(stepMs, lane, head, true, head.noteType, skinStage, stepMs, scrollSpeed, noteSkin);
+                cap = new Note(stepMs * 2, lane, body, true, head.noteType, skinStage, stepMs, scrollSpeed, noteSkin);
                 if (body.animation.curAnim == null || cap.animation.curAnim == null)
                     throw "Missing sustain frames";
             } catch (e:Dynamic) {
@@ -73,8 +76,8 @@ class ChartNoteArt {
                 if (cap != null) cap.destroy();
                 if (head.noteType == "") throw e;
                 head = templateFor(lane, "");
-                body = new Note(stepMs, lane, head, true, "", skinStage, stepMs, scrollSpeed);
-                cap = new Note(stepMs * 2, lane, body, true, "", skinStage, stepMs, scrollSpeed);
+                body = new Note(stepMs, lane, head, true, "", skinStage, stepMs, scrollSpeed, noteSkin);
+                cap = new Note(stepMs * 2, lane, body, true, "", skinStage, stepMs, scrollSpeed, noteSkin);
             }
             holdTemplates.set(lane + ":" + type + ":false", body);
             holdTemplates.set(lane + ":" + type + ":true", cap);
@@ -132,7 +135,7 @@ class ChartNoteArt {
             var ribbon:FlxSprite = null;
             // Only the standard NOTE_assets ribbon has this specific layout.
             // Leave custom and pixel-art skins intact.
-            if (type == "" && region.width == 51 && region.height == 44) {
+            if (noteSkin == null && type == "" && region.width == 51 && region.height == 44) {
                 var bitmap:BitmapData = null;
                 try {
                     var w = Std.int(region.width);

@@ -255,6 +255,8 @@ class Paths
 
 	/** Re-resolve mod assets after a change. Let sprites release graphics normally. */
 	public static function invalidateModAssets():Void {
+        game.NoteSkin.clearCache();
+        game.Note.clearTypeCache();
 		for (graphic in customImagesLoaded) {
 			if (graphic != null) {
 				graphic.persist = false;

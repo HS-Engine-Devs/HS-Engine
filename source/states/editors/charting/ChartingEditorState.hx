@@ -48,7 +48,8 @@ class ChartingEditorState extends MusicBeatState
 		{ eventName: "play animation", var1Hint: "Animation name", var2Hint: "Target (e.g., bf, dad)", info: "Plays a character's animation" },
 		{ eventName: "camera follow pos", var1Hint: "X (blank = auto)", var2Hint: "Y (blank = auto)", info: "Smoothly locks camera position; leave both blank to release" },
         { eventName: "camera focus", var1Hint: "auto / bf / dad / gf", var2Hint: null, info: "Changes the camera focus until the next focus event" },
-		{ eventName: "change character", var1Hint: "Target (bf/dad/gf)", var2Hint: "Character name", info: "Changes the character during the song" },
+		{ eventName: "change noteskin", var1Hint: "Noteskin ID / default / vanilla", var2Hint: "Unused", info: "Changes notes and strums without changing note types" },
+        { eventName: "change character", var1Hint: "Target (bf/dad/gf)", var2Hint: "Character name", info: "Changes the character during the song" },
         { eventName: "rain intensity", var1Hint: "Intensity (0-1)", var2Hint: "Time (e.g. 2s / 4b)", info: "Tweens a rain-enabled stage's intensity" },
         { eventName: "rain speed", var1Hint: "Speed (0-10)", var2Hint: "Time; ease (e.g. 1b;quadIn)", info: "Tweens rain speed; duration supports seconds or beats, ease is optional" },
         { eventName: "set dance frequency", var1Hint: "Target (bf/dad/gf)", var2Hint: "Beats (0 = off)", info: "Changes automatic dance frequency without disabling note actions" },
@@ -60,7 +61,6 @@ class ChartingEditorState extends MusicBeatState
 		{ eventName: "tween hud alpha", var1Hint: "Alpha value (0-1)", var2Hint: "Duration (seconds)", info: "Animates HUD transparency" },
 		{ eventName: "set hud alpha", var1Hint: "Alpha value (0-1)", var2Hint: null, info: "Sets HUD transparency" },
 		//TODO
-		//{ eventName: "change noteskin", var1Hint: "Skin name", var2Hint: "Target (bf/dad/all)", info: "Changes Note/Strum skin (add 'pixel' for pixel UI)" }
 	];
 
 	/**
@@ -177,6 +177,7 @@ class ChartingEditorState extends MusicBeatState
     var prefixEnd:Array<Float> = [];
     var renderEvents:Array<ChartEvent> = [];
     var noteArt:ChartNoteArt = new ChartNoteArt();
+    var noteArtSkin:game.NoteSkin;
     var noteArtStage:String = "";
     var zoomValues:Array<Int> = [25, 50, 75, 100, 125, 150, 200, 250];
     var zoomIndex:Int = 3;
@@ -1877,10 +1878,12 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     function updateGrid():Void {
         if (timing == null || curRenderedNotes == null) return;
         var stage = ChartNoteArt.resolveStage(_song);
-        if (noteArtStage != stage) {
+        var skin = game.NoteSkin.forSong(_song);
+        if (noteArtStage != stage || noteArtSkin != skin) {
             clearNoteSprites();
             noteArt.destroy();
-            noteArt = new ChartNoteArt(stage);
+            noteArt = new ChartNoteArt(stage, 150, 1, skin);
+            noteArtSkin = skin;
             noteArtStage = stage;
         }
         var existing:haxe.ds.ObjectMap<Array<Dynamic>, Bool> = new haxe.ds.ObjectMap();

@@ -10,6 +10,8 @@ import flixel.text.FlxText;
 import system.PlayerSettings;
 import system.Conductor;
 import game.Note;
+import game.NoteSkin;
+import game.Event.ChartEvent;
 import game.SustainMath;
 import game.NoteSplash;
 import game.StrumVisuals;
@@ -44,7 +46,7 @@ private typedef PreviewNote = {
     var carry:Bool;
 }
 
-/** Arrow-only editor practice. No characters, stage, events or PlayState lifecycle. */
+/** Arrow-only practice, including visual noteskin events. No stage or characters. */
 class ChartPreviewSubState extends FlxSubState {
     var song:SwagSong;
     var vocals:FlxSound;
@@ -58,6 +60,12 @@ class ChartPreviewSubState extends FlxSubState {
     var activeNotes:Array<PreviewNote> = [];
     var next:Int = 0;
     var art:ChartNoteArt;
+    var artBySkin:Map<String, ChartNoteArt> = new Map();
+    var initialSkin:NoteSkin;
+    var currentSkin:NoteSkin;
+    var skinEvents:Array<ChartEvent> = [];
+    var skinEventIndex:Int = 0;
+    var previewScrollSpeed:Float = 1;
     var previewStage:String;
     var gameStepMs:Float;
     var splashes:FlxTypedGroup<NoteSplash> = new FlxTypedGroup();
@@ -121,7 +129,33 @@ class ChartPreviewSubState extends FlxSubState {
         middleLayout = Config.middleScroll;
         auto = Config.botplay;
         previewStage = ChartNoteArt.resolveStage(song);
-        art = new ChartNoteArt(previewStage, gameStepMs, rawSpeed);
+        previewScrollSpeed = rawSpeed;
+        initialSkin = NoteSkin.forSong(song);
+        currentSkin = initialSkin;
+        art = artFor(currentSkin);
+        var previewSkins:Array<NoteSkin> = [initialSkin];
+        if (song.events != null) {
+            var ordered = [for (i in 0...song.events.length)
+                if (song.events[i] != null && NoteSkin.isChangeEvent(song.events[i].event))
+                    {event:song.events[i], index:i}];
+            ordered.sort(function(a,b) {
+                var byTime = Reflect.compare(a.event.strumtime, b.event.strumtime);
+                return byTime == 0 ? Reflect.compare(a.index,b.index) : byTime;
+            });
+            skinEvents = [for (entry in ordered) entry.event];
+            for (event in skinEvents) {
+                if (NoteSkin.isVanilla(event.variable1)) {
+                    if (!previewSkins.contains(null)) previewSkins.push(null);
+                    artFor(null);
+                } else if (!NoteSkin.isReset(event.variable1)) {
+                    var skin = NoteSkin.load(event.variable1);
+                    if (skin != null && !previewSkins.contains(skin)) {
+                        previewSkins.push(skin);
+                        artFor(skin);
+                    }
+                }
+            }
+        }
         receptorY = down ? FlxG.height - 150 : 50;
 
         fixed(new FlxSprite().makeGraphic(FlxG.width, FlxG.height, ChartEditorTheme.BG));
@@ -137,12 +171,12 @@ class ChartPreviewSubState extends FlxSubState {
         // Exactly the same art, scale, animations and raw lane coordinates as PlayState.
         for (lane in 0...8) {
             var direction = lane % 4;
-            var arrow = StrumVisuals.create(0, receptorY, direction, previewStage);
+            var arrow = StrumVisuals.create(0, receptorY, direction, previewStage, currentSkin);
             arrow.ID = direction;
             arrow.animation.play("static");
             arrow.updateHitbox();
-            receptorWidths.push(arrow.frame.frame.width * arrow.scale.x);
-            receptorHeights.push(arrow.frame.frame.height * arrow.scale.y);
+            receptorWidths.push(currentSkin == null ? arrow.frame.frame.width * arrow.scale.x : Note.swagWidth);
+            receptorHeights.push(currentSkin == null ? arrow.frame.frame.height * arrow.scale.y : Note.swagWidth);
             fixed(arrow);
             receptors.push(arrow);
         }
@@ -184,7 +218,7 @@ class ChartPreviewSubState extends FlxSubState {
             if (t < startTime && (count == 0 || endTime < startTime)) continue;
             var player = ChartTimeline.playerLane(lane, section.mustHitSection);
             var type:String = data.length > 3 && data[3] != null ? data[3] : "";
-            art.preload(lane, type, count > 0);
+            for (skinArt in artBySkin) skinArt.preload(lane, type, count > 0);
             var artKey = (lane % 4) + ":" + type;
             var segments:Array<PreviewSegment> = [];
             for (i in 0...count) {
@@ -204,7 +238,13 @@ class ChartPreviewSubState extends FlxSubState {
         }
         notes.sort(function(a,b) return Reflect.compare(a.time,b.time));
         // Build graphics before the music starts: no atlas access on a hit.
-        warmSprites();
+        for (skin in previewSkins) {
+            currentSkin = skin;
+            art = artFor(skin);
+            warmSprites();
+        }
+        currentSkin = initialSkin;
+        art = artFor(initialSkin);
         warmSplashes();
         previousComplete = music.onComplete;
         music.onComplete = function() {
@@ -245,8 +285,67 @@ class ChartPreviewSubState extends FlxSubState {
 
     inline function laneVisible(lane:Int):Bool return lane >= 4 || !middleLayout;
 
+    function skinKey(skin:NoteSkin):String return skin == null ? "@vanilla" : skin.id;
+
+    function artFor(skin:NoteSkin):ChartNoteArt {
+        var key = skinKey(skin);
+        var found = artBySkin.get(key);
+        if (found == null) {
+            found = new ChartNoteArt(previewStage, gameStepMs, previewScrollSpeed, skin);
+            artBySkin.set(key, found);
+        }
+        return found;
+    }
+
+    function releaseVisuals(note:PreviewNote):Void {
+        releaseSprite(note.head, spriteKey(note, 0));
+        releaseSprite(note.body, spriteKey(note, 1));
+        releaseSprite(note.cap, spriteKey(note, 2));
+        note.head = note.body = note.cap = null;
+    }
+
+    function acquireVisuals(note:PreviewNote):Void {
+        if (!note.judged) note.head = acquireSprite(note, 0);
+        if (note.segments.length > 0) {
+            note.capHeight = art.previewCapHeight(note.lane % 4, note.type);
+            note.body = acquireSprite(note, 1);
+            note.cap = acquireSprite(note, 2);
+        }
+    }
+
+    function switchSkin(skin:NoteSkin):Void {
+        if (currentSkin == skin) return;
+        for (note in activeNotes) releaseVisuals(note);
+        currentSkin = skin;
+        art = artFor(skin);
+        for (lane in 0...receptors.length) {
+            var arrow = receptors[lane];
+            StrumVisuals.applySkin(arrow, lane % 4, previewStage, skin);
+            // Use the static frame to measure the receptor, then restore its state.
+            var anim = arrow.animation.curAnim.name;
+            arrow.animation.play("static", true);
+            receptorWidths[lane] = skin == null ? arrow.frame.frame.width * arrow.scale.x : Note.swagWidth;
+            receptorHeights[lane] = skin == null ? arrow.frame.frame.height * arrow.scale.y : Note.swagWidth;
+            arrow.animation.play(anim, true);
+            alignStrum(lane);
+        }
+        for (note in activeNotes) acquireVisuals(note);
+    }
+
+    function processSkinEvents():Void {
+        while (skinEventIndex < skinEvents.length && skinEvents[skinEventIndex].strumtime <= position) {
+            var id = skinEvents[skinEventIndex++].variable1;
+            if (NoteSkin.isReset(id)) switchSkin(initialSkin);
+            else if (NoteSkin.isVanilla(id)) switchSkin(null);
+            else {
+                var skin = NoteSkin.load(id);
+                if (skin != null) switchSkin(skin);
+            }
+        }
+    }
+
     function spriteKey(note:PreviewNote, part:Int):String {
-        return part == 0 ? note.headKey : part == 1 ? note.bodyKey : note.capKey;
+        return skinKey(currentSkin) + ":" + (part == 0 ? note.headKey : part == 1 ? note.bodyKey : note.capKey);
     }
 
     function createPreviewSprite(note:PreviewNote, part:Int):FlxSprite {
@@ -303,11 +402,7 @@ class ChartPreviewSubState extends FlxSubState {
     }
 
     function spawn(note:PreviewNote):Void {
-        if (!note.judged) note.head = acquireSprite(note, 0);
-        if (note.segments.length > 0) {
-            note.body = acquireSprite(note, 1);
-            note.cap = acquireSprite(note, 2);
-        }
+        acquireVisuals(note);
         note.firstSegment = 0;
         // A hold can cross the start position. Skip ticks that have passed
         // before the practice cursor while keeping their consumed visual state.
@@ -328,10 +423,7 @@ class ChartPreviewSubState extends FlxSubState {
     }
 
     function removeNote(note:PreviewNote):Void {
-        releaseSprite(note.head, note.headKey);
-        releaseSprite(note.body, note.bodyKey);
-        releaseSprite(note.cap, note.capKey);
-        note.head = note.body = note.cap = null;
+        releaseVisuals(note);
         note.firstSegment = note.nextSegment = 0;
     }
 
@@ -447,6 +539,9 @@ class ChartPreviewSubState extends FlxSubState {
         lastDelta = "";
         ended = paused = false;
         position = startTime;
+        switchSkin(initialSkin);
+        skinEventIndex = 0;
+        processSkinEvents();
         music.time = position;
         if (vocals != null && vocals.length > 0) vocals.time = Math.min(position, vocals.length);
         // Prepopulate the initial visible notes while instrumental is still paused.
@@ -579,6 +674,7 @@ class ChartPreviewSubState extends FlxSubState {
             }
         }
 
+        processSkinEvents();
         spawnUpcoming();
         var c = PlayerSettings.player1.controls;
         pressedKeys[0] = c.LEFT_P; pressedKeys[1] = c.DOWN_P;
@@ -643,7 +739,7 @@ class ChartPreviewSubState extends FlxSubState {
             var visibleLane = laneVisible(note.lane);
             if (note.head != null) {
                 if (note.judged) {
-                    releaseSprite(note.head, note.headKey);
+                    releaseSprite(note.head, spriteKey(note, 0));
                     note.head = null;
                 } else {
                     note.head.visible = visibleLane;
@@ -706,7 +802,8 @@ class ChartPreviewSubState extends FlxSubState {
 
     override public function destroy():Void {
         restoreAudio();
-        if (art != null) art.destroy();
+        for (skinArt in artBySkin) skinArt.destroy();
+        artBySkin.clear();
         super.destroy();
     }
 }
