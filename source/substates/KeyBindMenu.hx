@@ -158,12 +158,9 @@ class KeyBindMenu extends FlxSubState
     {
         var w = FlxG.width;
         var h = FlxG.height;
-        var bg = new FlxSprite().loadGraphic(Paths.image("menuDesat"));
-        bg.color = OPTIONS_PINK;
-        bg.setGraphicSize(w, h);
-        bg.updateHitbox();
-        bg.antialiasing = true;
-        fixed(bg);
+	    var bg = new FlxSprite().loadGraphic(Paths.image('menuDesat'));
+		bg.color = 0xFFea71fd;
+		add(bg);
         // Same art and colour as Options, with enough contrast behind the notes.
         rect(0, 0, w, h, 0xFF341E42).alpha = 0.22;
 
