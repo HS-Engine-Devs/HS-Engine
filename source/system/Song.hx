@@ -27,6 +27,7 @@ typedef SwagSong =
 	var ?gfVersion:String;
 	var ?stage:String;
     var ?noteSkin:String;
+    var ?tempoAutomation:Array<system.TempoMap.TempoPoint>;
 	var validScore:Bool;
 }
 

@@ -99,8 +99,26 @@ class MusicBeatState extends FlxUIState
 		updateCurStep();
 		updateBeat();
 
-		if (oldStep != curStep && curStep > 0)
-			stepHit();
+        if (Conductor.tempoMap != null) {
+            // At high BPM or after a dropped frame, more than one musical
+            // step may have elapsed. Deliver each small crossing in order.
+            var target = curStep;
+            if (target > oldStep && target > 0) {
+                var first = Std.int(Math.max(1, oldStep + 1));
+                if (target - first > 256) first = target; // explicit/large clock jump
+                for (step in first...(target + 1)) {
+                    if (Conductor.tempoMap == null) break;
+                    curStep = step;
+                    updateBeat();
+                    Conductor.syncTempo(Conductor.tempoMap.timeAt(step));
+                    stepHit();
+                }
+                curStep = target;
+                updateBeat();
+                Conductor.syncTempo(Conductor.songPosition);
+            }
+        } else if (oldStep != curStep && curStep > 0)
+            stepHit();
 
 		super.update(elapsed);
 
@@ -118,7 +136,12 @@ class MusicBeatState extends FlxUIState
 
 	private function updateCurStep():Void
 	{
-		var lastChange:BPMChangeEvent = {
+		if (Conductor.tempoMap != null) {
+            Conductor.syncTempo(Conductor.songPosition);
+            curStep = Math.floor(Conductor.tempoMap.stepAt(Conductor.songPosition) + 0.0000001);
+            return;
+        }
+        var lastChange:BPMChangeEvent = {
 			stepTime: 0,
 			songTime: 0,
 			bpm: 0

@@ -22,13 +22,28 @@ class Conductor
 	public static var safeZoneOffset:Float = (safeFrames / 60) * 1000; // is calculated in create(), is safeFrames in milliseconds
 
 	public static var bpmChangeMap:Array<BPMChangeEvent> = [];
+    public static var tempoMap(default, null):TempoMap;
+
+    public static function clearTempoAutomation():Void {
+        if (tempoMap != null) bpmChangeMap = [];
+        tempoMap = null;
+    }
+
+    public static function syncTempo(time:Float):Void {
+        if (tempoMap != null && Math.isFinite(time)) changeBPM(tempoMap.bpmAt(time));
+    }
 
 	public function new() { }
 
 	public static function mapBPMChanges(song:SwagSong)
 	{
 		bpmChangeMap = [];
-
+        tempoMap = TempoMap.create(song.tempoAutomation, song.bpm);
+        if (tempoMap != null) {
+            syncTempo(0);
+            Logger.info("Tempo automation: " + tempoMap.points.length + " points");
+            return;
+        }
 		var curBPM:Float = song.bpm;
 		var totalSteps:Int = 0;
 		var totalPos:Float = 0;

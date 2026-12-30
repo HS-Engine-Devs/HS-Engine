@@ -44,7 +44,7 @@ class ChartingEditorState extends MusicBeatState
 	var UI_box:FlxUITabMenu;
 
 	var validEvents:Array<EventListData> = [
-		{ eventName: "bpm change", var1Hint: "New BPM", var2Hint: null, info: "Changes the song's tempo" },
+		{ eventName: "bpm change", var1Hint: "New BPM", var2Hint: null, info: "Changes the song tempo (ignored while Tempo automation is ON)" },
 		{ eventName: "play animation", var1Hint: "Animation name", var2Hint: "Target (e.g., bf, dad)", info: "Plays a character's animation" },
 		{ eventName: "camera follow pos", var1Hint: "X (blank = auto)", var2Hint: "Y (blank = auto)", info: "Smoothly locks camera position; leave both blank to release" },
         { eventName: "camera focus", var1Hint: "auto / bf / dad / gf", var2Hint: null, info: "Changes the camera focus until the next focus event" },
@@ -72,6 +72,7 @@ class ChartingEditorState extends MusicBeatState
 	public static var lastSection:Int = 0;
 
 	var bpmTxt:FlxText;
+    var tempoModeLabel:FlxText;
 
 	var strumLine:FlxSprite;
 	var curSong:String = 'Dadbattle';
@@ -287,11 +288,12 @@ class ChartingEditorState extends MusicBeatState
     }
 
     function rebuildTiming():Void {
-        timing = new ChartTimeline(_song.bpm, _song.notes);
+        timing = new ChartTimeline(_song.bpm, _song.notes, _song.tempoAutomation);
         Conductor.mapBPMChanges(_song);
         clearGridChunks();
         viewportBucket = -99999;
-        Conductor.changeBPM(15000.0 / timing.stepMs(curSection));
+        if (timing.tempo != null) Conductor.syncTempo(FlxG.sound.music == null ? 0 : FlxG.sound.music.time);
+        else Conductor.changeBPM(15000.0 / timing.stepMs(curSection));
     }
 
     function showStatus(message:String):Void {
@@ -786,6 +788,7 @@ class ChartingEditorState extends MusicBeatState
         }));
         tab.add(ChartEditorTheme.button(24 + w, 467, w, 32, "Reload JSON", function() loadJson(_song.song.toLowerCase())));
         tab.add(ChartEditorTheme.button(32 + 2 * w, 467, w, 32, "Load Autosave", loadAutosave));
+        tab.add(ChartEditorTheme.button(16, 512, panelW - 32, 32, "Tempo automation...", openTempoAutomation, "primary"));
         // Dropdowns paint last so open choices remain visible over form rows.
         tab.add(playerDrop);
         tab.add(opponentDrop);
@@ -957,11 +960,12 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         if (time < timing.start(timing.count)) return;
         // Batch additions: constructing the timeline once avoids quadratic work.
         var end = timing.start(timing.count);
-        var duration = timing.stepMs(timing.count - 1) * 16;
+        var endStep:Float = timing.steps[timing.count];
         var extended = false;
         while (time >= end && _song.notes.length < 10000) {
             addSection();
-            end += duration;
+            endStep += 16;
+            end = timing.timeAt(endStep);
             extended = true;
         }
         if (extended) {
@@ -1127,7 +1131,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         fixedButton(px, 216, inner, 34, "Test Chart", playtest);
         fixedSprite(ChartEditorTheme.box(px, 270, inner, 1, ChartEditorTheme.BORDER, 0));
 
-        fixedText(px, 286, inner, "CURRENT TEMPO", 12, ChartEditorTheme.MUTED);
+        tempoModeLabel = fixedText(px, 286, inner, "CURRENT TEMPO", 12, ChartEditorTheme.MUTED);
         bpmTxt = fixedText(px, 304, inner, "", 30, ChartEditorTheme.ACCENT);
         sectionLabel = fixedText(px, 345, inner, "", 14, ChartEditorTheme.TEXT);
         fixedSprite(ChartEditorTheme.box(px, 382, inner, 1, ChartEditorTheme.BORDER, 0));
@@ -1189,6 +1193,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         timelineFill.scale.x = progress;
         timelineCursor.x = timelineBG.x + 1 + (timelineBG.width - 3) * progress;
         bpmTxt.text = FlxMath.roundDecimal(Conductor.bpm, 1) + " BPM";
+        if (tempoModeLabel != null) tempoModeLabel.text = timing.tempo != null ? "TEMPO / AUTO" : "CURRENT TEMPO";
         var mustHit = _song.notes[curSection].mustHitSection;
         sectionLabel.text = "Section " + curSection + " / " + (_song.notes.length - 1) + "\nTURN: " + (mustHit ? "PLAYER" : "OPPONENT");
         sectionLabel.color = roleColor(mustHit);
@@ -1259,6 +1264,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                         showStatus("Section " + curSection + ": " + (sec.mustHitSection ? "PLAYER left / OPPONENT right" : "OPPONENT left / PLAYER right"));
                     }
                 case "check_changeBPM":
+                    if (timing.tempo != null) { updateSectionUI(); showStatus("Edit BPM in Tempo automation"); return; }
                     if (sec.changeBPM != check.checked) {
                         recordUndoState();
                         sec.changeBPM = check.checked;
@@ -1282,6 +1288,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                         refreshTimingEdit();
                     }
                 case "section_bpm":
+                    if (timing.tempo != null) { updateSectionUI(); showStatus("Edit BPM in Tempo automation"); return; }
                     if (nums.value > 0 && sec.bpm != nums.value) {
                         recordUndoState();
                         sec.bpm = nums.value;
@@ -1293,6 +1300,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                         _song.speed = nums.value;
                     }
                 case "song_bpm":
+                    if (timing.tempo != null) { syncSongUI(); showStatus("Edit BPM in Tempo automation"); return; }
                     if (nums.value > 0 && _song.bpm != nums.value) {
                         recordUndoState();
                         _song.bpm = nums.value;
@@ -1614,7 +1622,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                         seek(timing.timeAt(timing.stepAt(FlxG.sound.music.time) + direction * 16.0 / gridSnap));
                 }
                 if (!panel && FlxG.mouse.wheel != 0)
-                    seek(FlxG.sound.music.time - FlxG.mouse.wheel * timing.stepMs(curSection) * 0.4);
+                    seek(timing.timeAt(timing.stepAt(FlxG.sound.music.time) - FlxG.mouse.wheel * 0.4));
                 if (recordMode) recordKeyboard();
             }
         }
@@ -1641,6 +1649,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     }
 
     function recalculateSteps():Int {
+        Conductor.syncTempo(FlxG.sound.music.time);
         curStep = Math.floor(timing.stepAt(FlxG.sound.music.time) + 0.000001);
         updateBeat();
         return curStep;
@@ -1663,7 +1672,8 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             FlxG.sound.music.time = FlxMath.bound(timing.start(sec), 0, audioLimit());
             if (vocals.length > 0) vocals.time = FlxG.sound.music.time;
         }
-        Conductor.changeBPM(15000.0 / timing.stepMs(curSection));
+        if (timing.tempo != null) Conductor.syncTempo(FlxG.sound.music == null ? 0 : FlxG.sound.music.time);
+        else Conductor.changeBPM(15000.0 / timing.stepMs(curSection));
         updateSectionUI();
         recalculateSteps();
         if (updateMusic) positionViewport(FlxG.sound.music.time);
@@ -1679,10 +1689,11 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             }
             recordUndoState();
             var end = timing.start(timing.count);
-            var duration = timing.stepMs(timing.count - 1) * 16;
+            var endStep:Float = timing.steps[timing.count];
             while (_song.notes.length <= sec && end <= audioLimit() && _song.notes.length < 10000) {
                 addSection();
-                end += duration;
+                endStep += 16;
+                end = timing.timeAt(endStep);
             }
             rebuildTiming();
         }
@@ -1701,9 +1712,11 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         for (n in source) {
             var note:Array<Dynamic> = cast n;
             var copy = note.copy();
-            var relativeSteps = (note[0] - timing.start(from)) / timing.stepMs(from);
-            copy[0] = timing.start(curSection) + relativeSteps * timing.stepMs(curSection);
-            copy[2] = note[2] / timing.stepMs(from) * timing.stepMs(curSection);
+            var relativeSteps = timing.stepAt(note[0]) - timing.steps[from];
+            var holdSteps = timing.stepAt(note[0] + note[2]) - timing.stepAt(note[0]);
+            var targetStep = timing.steps[curSection] + relativeSteps;
+            copy[0] = timing.timeAt(targetStep);
+            copy[2] = Math.max(0, timing.timeAt(targetStep + holdSteps) - copy[0]);
             if (copy[0] >= timing.start(curSection) && copy[0] < timing.end(curSection) && copy[0] <= audioLimit() && !noteExists(copy[0], copy[1])) {
                 _song.notes[curSection].sectionNotes.push(copy);
                 selectionNotes.push(copy);
@@ -2708,6 +2721,45 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         system.StateTransition.switchTo(new PlayState(true, -1, testLength));
     }
 
+    function openTempoAutomation():Void {
+        if (leaving || _file != null || subState != null || FlxG.sound.music == null) return;
+        togglePlayback(false);
+        clearKeyboardFocus();
+        var initial = system.TempoMap.clean(_song.tempoAutomation, _song.bpm);
+        var hasAutomation = initial.length > 0;
+        // Seed the editor from the legacy section map. Hold segments reproduce
+        // existing discrete BPM changes without accidentally ramping between them.
+        if (!hasAutomation) {
+            var last:Float = -1;
+            for (i in 0...timing.count) {
+                var bpm = 15000.0 / timing.stepMs(i);
+                if (bpm != last) {
+                    initial.push({time:timing.start(i), bpm:bpm, curve:"hold"});
+                    last = bpm;
+                }
+            }
+        }
+        var previousUpdate = persistentUpdate;
+        var previousDraw = persistentDraw;
+        persistentUpdate = false;
+        persistentDraw = true;
+        openSubState(new TempoAutomationSubState(initial, hasAutomation, _song.bpm, audioLimit(), FlxG.sound.music.time,
+            function(points:Array<system.TempoMap.TempoPoint>) {
+                persistentUpdate = previousUpdate;
+                persistentDraw = previousDraw;
+                if (points == null) return; // Cancel is non-destructive.
+                var oldPoints = system.TempoMap.clean(_song.tempoAutomation, _song.bpm);
+                if (Json.stringify(oldPoints) == Json.stringify(points)) return;
+                recordUndoState();
+                if (points.length == 0) Reflect.deleteField(_song, "tempoAutomation");
+                else _song.tempoAutomation = points;
+                refreshTimingEdit();
+                if (points.length > 0) ensureSections(audioLimit());
+                updateGrid();
+                showStatus(points.length == 0 ? "Section BPM restored" : "Tempo automation applied");
+            }));
+    }
+
     function playtest():Void {
         if (leaving || _file != null || subState != null || FlxG.sound.music == null) return;
         togglePlayback(false);
@@ -2936,6 +2988,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         showStatus("Could not save chart");
 	}
     override public function destroy():Void {
+        Conductor.clearTempoAutomation();
         if (_file != null) {
             _file.removeEventListener(openfl.events.Event.COMPLETE, onSaveComplete);
             _file.removeEventListener(openfl.events.Event.CANCEL, onSaveCancel);

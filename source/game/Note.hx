@@ -289,8 +289,8 @@ class Note extends FlxSprite
     }
 
     /** Fit each custom sustain tick to the preceding time interval. */
-    public function fitSkinSustain(speed:Float):Void {
-        if (noteSkin == null || !isSustainNote || segmentDuration <= 0) return;
+    public function fitSkinSustain(speed:Float, force:Bool = false):Void {
+        if ((!force && noteSkin == null) || !isSustainNote || segmentDuration <= 0) return;
         var target = Math.max(0.001, 0.45 * segmentDuration * speed / Math.max(1, frameHeight));
         if (Math.abs(scale.y - target) > 0.00001) {
             scale.y = target;

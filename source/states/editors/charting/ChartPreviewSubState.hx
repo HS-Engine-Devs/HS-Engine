@@ -68,6 +68,7 @@ class ChartPreviewSubState extends FlxSubState {
     var previewScrollSpeed:Float = 1;
     var previewStage:String;
     var gameStepMs:Float;
+    var tempo:system.TempoMap;
     var splashes:FlxTypedGroup<NoteSplash> = new FlxTypedGroup();
     var splashPool:Array<Array<NoteSplash>> = [[], [], [], []];
     var splashCursor:Array<Int> = [0, 0, 0, 0];
@@ -123,6 +124,7 @@ class ChartPreviewSubState extends FlxSubState {
         var roundedSpeed = Math.max(0.01, FlxMath.roundDecimal(rawSpeed, 2));
         speed = 0.45 * roundedSpeed;
         gameStepMs = 15000.0 / song.bpm;
+        tempo = system.TempoMap.create(song.tempoAutomation, song.bpm);
         hitWindow = Conductor.safeZoneOffset;
         if (!(hitWindow > 0)) hitWindow = 166.6667;
         down = Config.downScroll;
@@ -215,7 +217,8 @@ class ChartPreviewSubState extends FlxSubState {
             if (lane < 0 || lane >= 8 || !Math.isFinite(t) || t >= music.length) continue;
             var rawLength = Std.parseFloat(Std.string(data[2]));
             var length = Math.isFinite(rawLength) ? Math.max(0, Math.min(rawLength, music.length - t)) : 0;
-            var count = SustainMath.count(length, gameStepMs);
+            var times = SustainMath.segmentTimes(t, length, gameStepMs, tempo);
+            var count = times.length;
             var endTime = t + length;
             if (t < startTime && (count == 0 || endTime < startTime)) continue;
             var player = ChartTimeline.playerLane(lane, section.mustHitSection);
@@ -224,7 +227,7 @@ class ChartPreviewSubState extends FlxSubState {
             var artKey = (lane % 4) + ":" + type;
             var segments:Array<PreviewSegment> = [];
             for (i in 0...count) {
-                var segmentTime = SustainMath.time(t, i + 1, gameStepMs, length);
+                var segmentTime = times[i];
                 segments.push({time:segmentTime, hit:segmentTime < startTime, missed:false});
             }
             notes.push({

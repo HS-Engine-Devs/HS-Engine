@@ -12,10 +12,12 @@ class ChartTimeline
     public var steps(default, null):Array<Int> = [];
     public var stepLengths(default, null):Array<Float> = [];
     public var count(default, null):Int;
+    public var tempo(default, null):system.TempoMap;
 
-    public function new(baseBpm:Float, sections:Array<SwagSection>)
+    public function new(baseBpm:Float, sections:Array<SwagSection>, ?automation:Array<system.TempoMap.TempoPoint>)
     {
         var bpm = baseBpm > 0 ? baseBpm : 100.0;
+        tempo = system.TempoMap.create(automation, baseBpm);
         var time:Float = 0;
         var step:Int = 0;
         count = sections.length;
@@ -24,14 +26,14 @@ class ChartTimeline
             if (section.changeBPM && section.bpm > 0) bpm = section.bpm;
             starts.push(time);
             steps.push(step);
-            stepLengths.push(15000.0 / bpm);
+            stepLengths.push(15000.0 / (tempo == null ? bpm : tempo.bpmAt(time)));
             var length = section.lengthInSteps > 0 ? section.lengthInSteps : 16;
             step += length;
-            time += length * stepLengths[stepLengths.length - 1];
+            time = tempo == null ? time + length * stepLengths[stepLengths.length - 1] : tempo.timeAt(step);
         }
         starts.push(time);
         steps.push(step);
-        if (count == 0) stepLengths.push(15000.0 / bpm);
+        if (count == 0) stepLengths.push(15000.0 / (tempo == null ? bpm : tempo.bpmAt(time)));
     }
 
     /** Raw chart lanes 0-3 belong to the section owner; lanes 4-7 to the other side. */
@@ -75,6 +77,7 @@ class ChartTimeline
 
     public function stepAt(time:Float):Float
     {
+        if (tempo != null) return tempo.stepAt(Math.max(0,time));
         var i = sectionAt(time);
         return steps[i] + (Math.max(0, time) - starts[i]) / stepMs(i);
     }
@@ -93,6 +96,7 @@ class ChartTimeline
 
     public function timeAt(step:Float):Float
     {
+        if (tempo != null) return tempo.timeAt(Math.max(0,step));
         if (count == 0) return Math.max(0, step) * stepMs(0);
         var i = sectionAtStep(step);
         return starts[i] + (Math.max(0, step) - steps[i]) * stepMs(i);
@@ -102,10 +106,10 @@ class ChartTimeline
     public function snap(time:Float, division:Int, nearest:Bool = true):Float
     {
         var i = sectionAt(time);
-        var spacing = stepMs(i) * 16.0 / Math.max(1, division);
-        var pos = (Math.max(0, time) - start(i)) / spacing;
+        var spacing = 16.0 / Math.max(1, division);
+        var pos = tempo == null ? (Math.max(0, time)-start(i))/(stepMs(i)*spacing) : (stepAt(time)-steps[i])/spacing;
         var tick = nearest ? Math.round(pos) : Math.floor(pos + 0.000001);
-        var snapped = Math.max(0, start(i) + tick * spacing);
+        var snapped = tempo == null ? Math.max(0,start(i)+tick*spacing*stepMs(i)) : timeAt(steps[i]+tick*spacing);
         // A section boundary itself is a valid grid point (including odd lengths).
         if (time < end(i)) {
             if (nearest && Math.abs(end(i) - time) < Math.abs(snapped - time))

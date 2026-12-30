@@ -19,6 +19,7 @@ import flixel.util.FlxColor;
 import flixel.util.FlxTimer;
 import lime.app.Application;
 import openfl.Assets;
+import system.AssetCatalog;
 
 using StringTools;
 
@@ -38,7 +39,12 @@ class TitleState extends MusicBeatState
 		this.reloadOnRoute = reloadOnRoute;
 	}
 
-    public static var freakyMenu = Paths.music("freakyMenu");
+    public static var freakyMenu:String = Paths.music("freakyMenu");
+    static inline var TITLE_MUSIC_VOLUME:Float = 0.7;
+    // Keep recovery local to the visible title. Hidden routes/custom menus own their audio.
+    var titleMusicStarted:Bool = false;
+    var musicCheckDelay:Float = -1;
+    var musicRecoveryAttempted:Bool = false;
 
 	var blackScreen:FlxSprite;
 	var credGroup:FlxGroup;
@@ -92,15 +98,118 @@ class TitleState extends MusicBeatState
 	var danceLeft:Bool = false;
 	var titleText:FlxSprite;
 
+    /** Find the project's existing menu sound without assuming a specific asset library.
+        Do not download or provision audio here. Keep the public freakyMenu override. */
+    function resolveTitleMusic():Dynamic
+    {
+        var relative = "music/freakyMenu." + Paths.SOUND_EXT;
+        var candidates:Array<String> = [freakyMenu, Paths.music("freakyMenu")];
+        for (path in candidates) {
+            var asset = localMusicAsset(path);
+            if (asset != null) {
+                if (Std.isOfType(asset, String)) freakyMenu = cast asset;
+                return asset;
+            }
+        }
+        var fallback = AssetCatalog.basePath(relative);
+        var asset = localMusicAsset(fallback);
+        if (asset != null && Std.isOfType(asset, String)) freakyMenu = cast asset;
+        return asset;
+    }
+
+    function localMusicAsset(path:String):Dynamic
+    {
+        if (path == null || path == "") return null;
+        try {
+            if (Assets.exists(path)) return path;
+            #if sys
+            // Some desktop builds leave music as a normal file instead of an embedded ID.
+            var disk = AssetCatalog.diskPath(path);
+            if (disk != null) return openfl.media.Sound.fromFile(ModPaths.physicalPath(disk));
+            #end
+        } catch (error:Dynamic) {
+            Logger.warn("Title music asset " + path + ": " + error);
+        }
+        return null;
+    }
+
+    function playTitleMusic():Bool
+    {
+        try {
+            var asset:Dynamic = resolveTitleMusic();
+            if (asset == null) {
+                Logger.error("Title music not found: " + freakyMenu
+                    + " (expected local music/freakyMenu." + Paths.SOUND_EXT + ")");
+                return false;
+            }
+            if (FlxG.sound.music != null) {
+                // A gameplay/preview track may still carry an onComplete callback
+                // or an old fade tween. Neither should control the new title track.
+                FlxG.sound.music.onComplete = null;
+                if (FlxG.sound.music.fadeTween != null)
+                    FlxG.sound.music.fadeTween.cancel();
+            }
+            // Never depend on a fade tween to raise a track that starts muted.
+            FlxG.sound.playMusic(asset, TITLE_MUSIC_VOLUME, true);
+            var music = FlxG.sound.music;
+            if (music == null || music.length <= 0) {
+                Logger.error("Title music could not be decoded: " + freakyMenu);
+                return false;
+            }
+            music.volume = TITLE_MUSIC_VOLUME;
+            music.persist = true;
+            titleMusicStarted = true;
+            Conductor.songPosition = 0;
+            Logger.info("Title music loaded: " + freakyMenu + " | playing=" + music.playing
+                + " | length=" + Std.int(music.length) + "ms | volume=" + music.volume
+                + " | master=" + FlxG.sound.volume + " | muted=" + FlxG.sound.muted);
+            if (FlxG.sound.muted || FlxG.sound.volume <= 0)
+                Logger.warn("Title music is loaded, but the master audio is muted or at zero.");
+            return true;
+        } catch (error:Dynamic) {
+            Logger.error("Title music playback failed: " + error);
+            return false;
+        }
+    }
+
+    function ensureTitleMusic():Void
+    {
+        var music = FlxG.sound.music;
+        if (!initialized) Conductor.songPosition = 0;
+        if (!initialized || music == null || !music.playing || (!autoMenu && music.volume <= 0.001)) {
+            playTitleMusic();
+        } else {
+            // Preserve a playing menu theme on return rather than restarting it.
+            Logger.debug("Title music retained | volume=" + music.volume
+                + " | master=" + FlxG.sound.volume + " | muted=" + FlxG.sound.muted);
+        }
+        // Check a freshly started track once after startup. Do not repeatedly
+        // override a mod's intentionally paused music or the user's master mute.
+        if (!autoMenu && titleMusicStarted) musicCheckDelay = 0.5;
+    }
+
+    function checkTitleMusic(elapsed:Float):Void
+    {
+        if (musicCheckDelay < 0 || autoMenu || transitioning) return;
+        musicCheckDelay -= elapsed;
+        if (musicCheckDelay > 0) return;
+        musicCheckDelay = -1;
+        var music = FlxG.sound.music;
+        if (music != null && music.playing && music.volume > 0.001) return;
+        if (musicRecoveryAttempted || FlxG.sound.muted || FlxG.sound.volume <= 0) return;
+        musicRecoveryAttempted = true;
+        Logger.warn("Title music did not stay audible after startup; retrying once.");
+        playTitleMusic();
+    }
+
 	function startIntro()
 	{
-
-		if (!initialized || FlxG.sound.music == null || !FlxG.sound.music.playing) {
-			FlxG.sound.playMusic(freakyMenu, 0);
-			if (FlxG.sound.music != null) FlxG.sound.music.fadeIn(autoMenu ? 0.25 : 4, 0, 0.7);
-			Conductor.songPosition = 0;
-		}
-
+        if (introReady) return;
+        if (!autoMenu) closedState = false;
+        ensureTitleMusic();
+        // Clear any BPM timeline left by the last chart and use the title tempo.
+        Conductor.clearTempoAutomation();
+        Conductor.bpmChangeMap = [];
 		Conductor.changeBPM(102);
 		persistentUpdate = true;
 
@@ -220,8 +329,12 @@ class TitleState extends MusicBeatState
 			return;
 		}
 
-		if (FlxG.sound.music != null)
-			Conductor.songPosition = FlxG.sound.music.time;
+        checkTitleMusic(elapsed);
+        if (FlxG.sound.music != null && FlxG.sound.music.playing)
+            Conductor.songPosition = FlxG.sound.music.time;
+        else
+            // Even if a local audio file is missing, the title intro can finish.
+            Conductor.songPosition += elapsed * 1000;
 		// FlxG.watch.addQuick('amp', FlxG.sound.music.amplitude);
 
 		if (FlxG.keys.justPressed.F)

@@ -90,6 +90,7 @@ class PlayState extends MusicBeatState
     public var isChartSeeking(default, null):Bool = false;
     public var chartSeekTarget(default, null):Float = 0;
     private var chartSeekRestoreReady:Bool = false;
+    private var automationTimeline:states.editors.charting.ChartTimeline;
     private var seekReplayTimeline:states.editors.charting.ChartTimeline;
     private var seekReplayEvents:Array<ChartEvent> = [];
     private var seekReplayEventIndex:Int = 0;
@@ -456,7 +457,9 @@ class PlayState extends MusicBeatState
 			+ " | mode=" + (chartTestMode ? "CHART TEST" : isStoryMode ? "STORY" : "FREEPLAY")
 			+ " | events=" + songEvents.length);
 		Conductor.mapBPMChanges(SONG);
-		Conductor.changeBPM(SONG.bpm);
+        automationTimeline = Conductor.tempoMap == null ? null : new states.editors.charting.ChartTimeline(SONG.bpm, SONG.notes, SONG.tempoAutomation);
+        Conductor.changeBPM(SONG.bpm);
+        Conductor.syncTempo(0);
         if (chartTestMode) {
             Conductor.songPosition = -Conductor.crochet * 5;
             Conductor.lastSongPos = Conductor.songPosition;
@@ -1751,9 +1754,9 @@ class PlayState extends MusicBeatState
 
 		variables.set("noteSplashes", bigSplashy);
 
-		if (SONG.notes[Math.floor(curStep / 16)] != null){
-			variables.set('mustHitSection', SONG.notes[Math.floor(curStep / 16)].mustHitSection);
-			variables.set('altAnim', SONG.notes[Math.floor(curStep / 16)].altAnim);
+		if (SONG.notes[sectionForStep()] != null){
+			variables.set('mustHitSection', SONG.notes[sectionForStep()].mustHitSection);
+			variables.set('altAnim', SONG.notes[sectionForStep()].altAnim);
 		}
 
         // A broken top-level script is logged by its interpreter; don't
@@ -2504,7 +2507,7 @@ class PlayState extends MusicBeatState
         startedCountdown = true;
         countdownWaitingForFade = false;
         isChartSeeking = true;
-        seekReplayTimeline = new states.editors.charting.ChartTimeline(SONG.bpm, SONG.notes);
+        seekReplayTimeline = new states.editors.charting.ChartTimeline(SONG.bpm, SONG.notes, SONG.tempoAutomation);
         seekReplayEvents = songEvents.copy();
         seekReplayEventIndex = 0;
         seekReplayStep = 1;
@@ -2564,7 +2567,8 @@ class PlayState extends MusicBeatState
         curBeat = Math.floor(curStep / 4);
         curSection = seekReplayTimeline.sectionAt(time);
         // Section BPM changes replace an earlier event BPM; other sections do not.
-        if (seekReplaySection != curSection) {
+        if (Conductor.tempoMap != null) Conductor.syncTempo(time);
+        else if (seekReplaySection != curSection) {
             if (seekReplaySection < 0 || (SONG.notes[curSection] != null && SONG.notes[curSection].changeBPM))
                 Conductor.changeBPM(15000.0 / seekReplayTimeline.stepMs(curSection));
             seekReplaySection = curSection;
@@ -2829,6 +2833,7 @@ class PlayState extends MusicBeatState
         Logger.info("Starting noteskin: " + (noteSkin == null ? "vanilla" : noteSkin.id));
         initializeNativeNoteActions();
 		Conductor.changeBPM(songData.bpm);
+        Conductor.syncTempo(0);
 
 		curSong = songData.song;
 
@@ -2896,14 +2901,13 @@ class PlayState extends MusicBeatState
 				swagNote.sustainLength = songNotes[2];
 				swagNote.scrollFactor.set(0, 0);
 
-				var sustainCount = SustainMath.count(swagNote.sustainLength, Conductor.stepCrochet);
+				var sustainTimes = SustainMath.segmentTimes(daStrumTime, swagNote.sustainLength, 15000.0 / songData.bpm, Conductor.tempoMap);
 				unspawnNotes.push(swagNote);
 
-				for (susNote in 0...sustainCount)
+				for (segmentTime in sustainTimes)
 				{
 					oldNote = unspawnNotes[Std.int(unspawnNotes.length - 1)];
 
-					var segmentTime = SustainMath.time(daStrumTime, susNote + 1, Conductor.stepCrochet, swagNote.sustainLength);
 					var segmentSpacing = segmentTime - oldNote.strumTime;
 					var sustainNote:Note = new Note(segmentTime, daNoteData, oldNote, true, noteType, curStage, segmentSpacing, SONG.speed, noteSkin);
 					sustainNote.scrollFactor.set();
@@ -3252,8 +3256,9 @@ class PlayState extends MusicBeatState
         }
         // Keep the same timing source even if the player disables editor mode.
         // Never step backwards over the restored boundary on audio startup.
-        if (startedInChartEditor && !startingSong && !paused && FlxG.sound.music != null && FlxG.sound.music.playing)
-            Conductor.songPosition = Math.max(chartSeekTarget, FlxG.sound.music.time);
+        if ((startedInChartEditor || Conductor.tempoMap != null) && !startingSong && !paused && FlxG.sound.music != null && FlxG.sound.music.playing)
+            Conductor.songPosition = startedInChartEditor ? Math.max(chartSeekTarget, FlxG.sound.music.time) : FlxG.sound.music.time;
+        Conductor.syncTempo(Conductor.songPosition);
 
 		#if !debug
 		perfectMode = false;
@@ -3303,6 +3308,7 @@ class PlayState extends MusicBeatState
                 }
 		}
 
+		Conductor.syncTempo(Conductor.songPosition);
 		#if sys
 		callOnScripts("update", [elapsed]);
 		#end
@@ -3391,7 +3397,7 @@ class PlayState extends MusicBeatState
 
         syncHealthHud();
 
-		if (startedCountdown && (!startedInChartEditor || startingSong))
+		if (startedCountdown && (startingSong || (!startedInChartEditor && Conductor.tempoMap == null)))
 		{
 			Conductor.songPosition += FlxG.elapsed * 1000;
 		}
@@ -3577,6 +3583,8 @@ class PlayState extends MusicBeatState
 					strumY = dadStrums.members[daNote.noteData].y;
 				}
 
+                if (Conductor.tempoMap != null && daNote.isSustainNote && !daNote.hasTypeVisual)
+                    daNote.fitSkinSustain(roundedSpeed, true);
 				strumX += daNote.offsetX;
 				strumY += daNote.offsetY;
 
@@ -3587,8 +3595,8 @@ class PlayState extends MusicBeatState
 				daNote.y = SustainMath.noteY(strumY, Conductor.songPosition, daNote.strumTime, roundedSpeed,
 					Config.downScroll, daNote.isSustainNote, isEnd, SONG.bpm, daNote.usesPixelArt(), Note.swagWidth);
 
-                if (daNote.noteSkin != null && daNote.isSustainNote) {
-                    daNote.fitSkinSustain(roundedSpeed);
+                if (daNote.isSustainNote && (daNote.noteSkin != null || (Conductor.tempoMap != null && !daNote.hasTypeVisual))) {
+                    daNote.fitSkinSustain(roundedSpeed, Conductor.tempoMap != null);
                     var endY = center + (Config.downScroll ? 1 : -1)
                         * 0.45 * (Conductor.songPosition - daNote.strumTime) * roundedSpeed;
                     // Each tick covers [previous tick, this tick], including the last partial step.
@@ -3664,9 +3672,9 @@ class PlayState extends MusicBeatState
 
 					var altAnim:String = "";
 
-					if (SONG.notes[Math.floor(curStep / 16)] != null)
+					if (SONG.notes[sectionForStep()] != null)
 					{
-						if (SONG.notes[Math.floor(curStep / 16)].altAnim)
+						if (SONG.notes[sectionForStep()].altAnim)
 							altAnim = '-alt';
 					}
 
@@ -3789,7 +3797,7 @@ class PlayState extends MusicBeatState
             switch (kind) {
 			case "bpm change":
 				var newBPM = Std.parseFloat(event.variable1);
-				if (!Math.isNaN(newBPM)) {
+				if (Conductor.tempoMap == null && Math.isFinite(newBPM) && newBPM > 0) {
 					Conductor.changeBPM(newBPM);
 				}
 			case "play animation":
@@ -3949,7 +3957,7 @@ class PlayState extends MusicBeatState
             case "dad": focus = dad;
             case "gf": focus = gf;
             default:
-                var index = Std.int(Math.max(0, Math.floor(curStep / 16)));
+                var index = Std.int(Math.max(0, sectionForStep()));
                 var section = SONG.notes[index];
                 if (section == null) return;
                 isPlayerFocus = section.mustHitSection;
@@ -4491,7 +4499,7 @@ class PlayState extends MusicBeatState
 			startDelay: Conductor.crochet * 0.001
 		});
 
-		curSection += 1;
+		if (automationTimeline == null) curSection += 1;
 	}
 
 	private function createNoteSplash(note:Int){
@@ -5603,6 +5611,10 @@ class PlayState extends MusicBeatState
 		setLightningEnabled(!lightningActive);
 	}
 
+    function sectionForStep():Int {
+        return automationTimeline == null || curStep < 0 ? Math.floor(curStep / 16) : automationTimeline.sectionAtStep(curStep);
+    }
+
     override function destroy():Void {
         destroyingPlayState = true;
         if (videoSession != null) videoSession.cancel();
@@ -5626,6 +5638,7 @@ class PlayState extends MusicBeatState
         for (t in lightningTweens) if (t != null && !t.finished) t.cancel();
         lightningTweens = [];
         if (instance == this) Stage.reset();
+        Conductor.clearTempoAutomation();
         super.destroy();
 	}
 
@@ -5635,9 +5648,10 @@ class PlayState extends MusicBeatState
         // Do not call a script/engine event already executed in replay.
         if (startedInChartEditor && chartSeekTarget > 0 && curStep < seekReplayStep) return;
 		super.stepHit();
+        if (automationTimeline != null) curSection = sectionForStep();
 
 		#if sys
-        publishScriptTiming(Math.floor(curStep / 16));
+        publishScriptTiming(sectionForStep());
 		callOnScripts("stepHit", [curStep]);
 		#end
 
@@ -5694,9 +5708,10 @@ class PlayState extends MusicBeatState
 	override function beatHit()
 	{
 		super.beatHit();
+        if (automationTimeline != null) curSection = sectionForStep();
 
 		#if sys
-        publishScriptTiming(Math.floor(curStep / 16));
+        publishScriptTiming(sectionForStep());
 		callOnScripts("beatHit", [curBeat]);
 		#end
 
@@ -5705,15 +5720,15 @@ class PlayState extends MusicBeatState
 			notes.sort(FlxSort.byY, FlxSort.DESCENDING);
 		}
 
-		if (SONG.notes[Math.floor(curStep / 16)] != null)
+		if (SONG.notes[sectionForStep()] != null)
 		{
-			if (SONG.notes[Math.floor(curStep / 16)].changeBPM)
+			if (Conductor.tempoMap == null && SONG.notes[sectionForStep()].changeBPM)
 			{
-				Conductor.changeBPM(SONG.notes[Math.floor(curStep / 16)].bpm);
+				Conductor.changeBPM(SONG.notes[sectionForStep()].bpm);
 				FlxG.log.add('CHANGED BPM!');
 			}
 		}
-		// FlxG.log.add('change bpm' + SONG.notes[Math.floor(curStep / 16)].changeBPM);
+		// FlxG.log.add('change bpm' + SONG.notes[sectionForStep()].changeBPM);
 		wiggleShit.update(Conductor.crochet);
 
 		// HARDCODING FOR MILF ZOOMS!

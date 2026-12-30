@@ -91,6 +91,7 @@ class GameOverSubstate extends MusicBeatSubstate
             + profile.character + " | position=" + Std.int(Conductor.songPosition) + " ms");
 
         Conductor.songPosition = 0;
+        Conductor.clearTempoAutomation();
         Conductor.bpmChangeMap = [];
         Conductor.changeBPM(profile.bpm);
         if (FlxG.sound.music != null) {
