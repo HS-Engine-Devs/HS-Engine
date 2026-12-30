@@ -14,6 +14,7 @@ class Config {
 	public static var flashingMenu:Bool = true;
 	public static var camZooms:Bool = true;
 	public static var autoEnableNewMods:Bool = true;
+	public static var pythonModScripts:Bool = true;
 	public static var showFPS:Bool = true;
 	public static var fpsCap:Int = 60;
 	public static var vsync:Bool = false;
@@ -28,6 +29,7 @@ class Config {
 		"Flashing Menu" => "flashingMenu",
 		"Camera Zooms" => "camZooms",
 		"Automatically Enable New Mods" => "autoEnableNewMods",
+		"Python Mod Scripts" => "pythonModScripts",
 		"FPS Counter" => "showFPS",
 		"FPS Cap" => "fpsCap",
 		"VSync" => "vsync"
@@ -266,6 +268,7 @@ class Config {
 		FlxG.save.data.flashingMenu = flashingMenu;
 		FlxG.save.data.camZooms = camZooms;
 		FlxG.save.data.autoEnableNewMods = autoEnableNewMods;
+		FlxG.save.data.pythonModScripts = pythonModScripts;
 		FlxG.save.data.showFPS = showFPS;
 		FlxG.save.data.fpsCap = fpsCap;
 		FlxG.save.data.vsync = vsync;
@@ -289,6 +292,8 @@ class Config {
 			camZooms = FlxG.save.data.camZooms;
 		if(FlxG.save.data.autoEnableNewMods != null)
 			autoEnableNewMods = FlxG.save.data.autoEnableNewMods;
+		if (FlxG.save.data.pythonModScripts != null)
+			pythonModScripts = FlxG.save.data.pythonModScripts == true;
 		if(FlxG.save.data.showFPS != null) {
 			showFPS = FlxG.save.data.showFPS;
 			if(Main.fpsVar != null) {

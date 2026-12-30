@@ -54,6 +54,7 @@ class Main extends Sprite
         addEventListener(Event.ENTER_FRAME,updateLogger);
         if (lime.app.Application.current != null) {
             lime.app.Application.current.onExit.add(function(code) {
+                system.python.PythonRuntime.shutdown();
                 Logger.info("Engine exit: " + code);
                 Logger.close();
             });

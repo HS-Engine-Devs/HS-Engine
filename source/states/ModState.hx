@@ -628,6 +628,7 @@ class ModState extends MusicBeatState {
         Logger.info("Refreshing installed mods");
         ModPaths.loadMods();
         refreshed = true;
+        scriptState.disposePython();
         scriptState = new system.ModSupport.ModScripts();
         reloadMods();
         FlxG.sound.play(Paths.sound('scrollMenu'));
@@ -641,6 +642,7 @@ class ModState extends MusicBeatState {
         Logger.info("Mod " + selectedMod.folder + " is now " + (selectedMod.enabled ? "enabled" : "disabled"));
         toggled = true;
         // Existing hooks came from the previous active mod set.
+        scriptState.disposePython();
         scriptState = new system.ModSupport.ModScripts();
         updateSelection(false);
     }
@@ -681,7 +683,7 @@ class ModState extends MusicBeatState {
             TitleState.closedState = false;
             // For a mod menu, reinitialize in a hidden TitleState and reveal only
             // the final destination. A true vanilla restart still shows its title.
-            if (ModPaths.script("data/states/TitleState") != null)
+            if ((ModPaths.script("data/states/TitleState") != null || system.python.PythonPaths.find("states/TitleState.py") != null))
                 system.StateTransition.switchTo(new TitleState(true, true));
             else
                 system.StateTransition.switchTo(new TitleState());
@@ -692,7 +694,7 @@ class ModState extends MusicBeatState {
         // TitleState is the canonical fresh hook; also support mods which only
         // supply a local ModState.goToMenu (without replaying their create hook).
         if (changed || refreshed || toggled) {
-            if (ModPaths.script("data/states/TitleState") != null) {
+            if ((ModPaths.script("data/states/TitleState") != null || system.python.PythonPaths.find("states/TitleState.py") != null)) {
                 MenuRouter.open();
                 return;
             }

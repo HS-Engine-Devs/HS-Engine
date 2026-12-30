@@ -137,6 +137,9 @@ class PreferencesSubstate extends MusicBeatSubstate
 		#if sys
 		{ name: 'MODS', value: false, isUnselectable: true },
 		{ name: 'Automatically Enable New Mods', value: true, isUnselectable: false },
+		#if desktop
+		{ name: 'Python Mod Scripts', value: false, isUnselectable: false, type: OptionType.BOOL },
+		#end
 		#end
 	];
 
@@ -394,6 +397,8 @@ class PreferencesSubstate extends MusicBeatSubstate
 		switch(selectedOption.name) {
 			case 'Scroll Layout':
 				daText = "Choose up, down, middle, or middle-down note layout.";
+			case 'Python Mod Scripts':
+				daText = "Run Python from enabled mods. Only enable for trusted mods. New states/songs only.";
 			case 'Automatically Enable New Mods':
 				daText = "Automatically enable mods the first time they are detected.";
 			case 'FPS Counter':

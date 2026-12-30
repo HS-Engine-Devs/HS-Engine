@@ -223,6 +223,9 @@ class PlayState extends MusicBeatState
         noteSkin = next;
         if (strumLineNotes != null) strumLineNotes.forEach(function(spr:FlxSprite) {
             StrumVisuals.applySkin(spr, spr.ID, curStage, noteSkin);
+            #if sys
+            system.python.PythonScript.refreshStrumScale(spr);
+            #end
         });
         if (notes != null) notes.forEachAlive(function(note:Note) note.applyNoteSkin(noteSkin));
         // Pending notes are updated as they spawn, not all at once.
@@ -1626,16 +1629,16 @@ class PlayState extends MusicBeatState
                 default:
                     #if sys
                     var cutscenePath = system.AssetCatalog.dataPath("cutscenes/" + SONG.song.toLowerCase() + ".hx");
+                    if (cutscenePath == null) cutscenePath = system.python.PythonPaths.find("cutscenes/" + SONG.song.toLowerCase() + ".py");
                     var previousScriptCount = scripts.length;
                     if (cutscenePath != null) addScript(cutscenePath);
                     if (scripts.length > previousScriptCount) {
                         var cutsceneScript = scripts[scripts.length - 1];
-                        var hook = cutsceneScript.interp.variables.get("startCutscene");
-                        if (Reflect.isFunction(hook)) {
+                        if (cutsceneScript.hasFunction("startCutscene")) {
                             inCutscene = true;
                             setOnScripts("inCutscene", true);
                             var result = cutsceneScript.callFunction("startCutscene", []);
-                            if ((!cutsceneScript.scriptLog.lastCallOK || result == false) && !runVideo)
+                            if ((!cutsceneScript.lastCallOK || result == false) && !runVideo)
                                 startCountdown();
                             // A successful asynchronous hook owns the countdown.
                         } else startCountdown();
@@ -1673,6 +1676,11 @@ class PlayState extends MusicBeatState
 		if (!system.AssetCatalog.exists(path,openfl.utils.AssetType.TEXT)) return;
 
         var newScript:ModScripts = new ModScripts("gameplay");
+        newScript.pythonOwner = this;
+        if (system.python.PythonPaths.isPython(path)) {
+            if (newScript.loadScript(path)) scripts.push(newScript);
+            return;
+        }
         var variables = newScript.interp.variables;
 
 		variables.set("add", function(value:FlxObject) {
@@ -1784,6 +1792,14 @@ class PlayState extends MusicBeatState
 
         var chartScript = ModPaths.script("data/charts/" + SONG.song.toLowerCase() + "/script");
         addScript(chartScript);
+        if (chartScript == null)
+            addScript(system.AssetCatalog.basePath("data/charts/" + SONG.song.toLowerCase() + "/script.hx",null,openfl.utils.AssetType.TEXT));
+        for (name in ["script","modchart"]) {
+            addScript(system.python.PythonPaths.find("charts/" + SONG.song.toLowerCase() + "/" + name + ".py"));
+            addScript(system.python.PythonPaths.find("songs/" + SONG.song.toLowerCase() + "/" + name + ".py"));
+        }
+        for (path in system.python.PythonPaths.globalScripts()) addScript(path);
+        for (path in system.python.PythonPaths.hookPaths("states/PlayState.py")) addScript(path);
 
         for (modFolder in ModPaths.getModFolders()) {
             if (modFolder.enabled) {
@@ -1800,6 +1816,7 @@ class PlayState extends MusicBeatState
 
         var stageScript = system.StageAssets.stagePath(SONG.stage,"hx");
         addScript(stageScript);
+        addScript(system.python.PythonPaths.find("stages/" + SONG.stage + ".py"));
 
         callOnScripts('create', []);
     }
@@ -1807,7 +1824,7 @@ class PlayState extends MusicBeatState
     public function setOnScripts(varName:String, value:Dynamic) {
         for (s in scripts) {
             if (s != null && s.interp != null) {
-                s.interp.variables.set(varName, value);
+                s.setScriptValue(varName, value);
             }
         }
     }
@@ -2542,12 +2559,8 @@ class PlayState extends MusicBeatState
         seekStepScripts = [];
         for (script in scripts) {
             if (script == null || script.interp == null) continue;
-            var seekHook = script.interp.variables.get("chartSeek");
-            if (seekHook != null && Reflect.isFunction(seekHook)) continue;
-            var stepHook = script.interp.variables.get("stepHit");
-            var beatHook = script.interp.variables.get("beatHit");
-            if ((stepHook != null && Reflect.isFunction(stepHook))
-                || (beatHook != null && Reflect.isFunction(beatHook))) seekStepScripts.push(script);
+            if (script.hasFunction("chartSeek")) continue;
+            if (script.hasFunction("stepHit") || script.hasFunction("beatHit")) seekStepScripts.push(script);
         }
         setOnScripts("isChartSeeking", true);
         setOnScripts("chartSeekTarget", target);
@@ -3004,6 +3017,7 @@ class PlayState extends MusicBeatState
 			babyArrow.updateHitbox();
 			babyArrow.scrollFactor.set();
 
+			var originY = babyArrow.y;
 			var targetAlpha:Float = 1;
 			if (player < 1)
 			{
@@ -3047,6 +3061,9 @@ class PlayState extends MusicBeatState
                 else spr.centerOffsets();
 			});
 
+            #if sys
+            system.python.PythonScript.registerStrum(babyArrow,babyArrow.x,originY,targetAlpha);
+            #end
 			strumLineNotes.add(babyArrow);
 		}
 	}
@@ -3604,6 +3621,9 @@ class PlayState extends MusicBeatState
 				strumY += daNote.offsetY;
 
 				daNote.x = strumX;
+                #if sys
+                daNote.x += system.python.PythonScript.noteWaveX(daNote,Conductor.songPosition);
+                #end
 
 				var center:Float = strumY + Note.swagWidth / 2;
 				var isEnd = daNote.isSustainNote && daNote.animation.curAnim != null && daNote.animation.curAnim.name.endsWith('end');
@@ -3679,6 +3699,10 @@ class PlayState extends MusicBeatState
 
                 if (daNote.isSustainNote)
                 	daNote.alpha = Math.min(daNote.alpha, 0.6);
+
+                #if sys
+                system.python.PythonScript.applyNoteModifiers(daNote,strum,Conductor.songPosition);
+                #end
 
 				if (!daNote.mustPress && daNote.wasGoodHit && !daNote.ignoreNote)
 				{
@@ -5640,6 +5664,8 @@ class PlayState extends MusicBeatState
         finishChartSeekManagers();
 		#if sys
 		callOnScripts("destroy", []);
+        for (script in scripts) if (script != null) script.disposePython();
+        system.python.PythonScript.clearStrums();
 		#end
         if (startedInChartEditor) {
             // The unspawned notes are not members of the state's FlxGroup.

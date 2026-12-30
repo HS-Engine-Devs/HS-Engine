@@ -48,6 +48,12 @@ class MusicBeatSubstate extends FlxSubState
 				}
 			}
 		}
+        scriptSubstate.pythonOwner = this;
+        var pyName = CoolUtil.formatClass(this).split('substates/')[1];
+        if (pyName != null) {
+            for (path in system.python.PythonPaths.hookPaths("substates/"+pyName+".py"))
+                scriptSubstate.loadScript(path);
+        }
 		scriptSubstate.interp.scriptObject = this;
 
 		scriptSubstate.interp.variables.set("close", function() {
@@ -112,6 +118,13 @@ class MusicBeatSubstate extends FlxSubState
 
 		curStep = lastChange.stepTime + Math.floor((Conductor.songPosition - lastChange.songTime) / Conductor.stepCrochet);
 	}
+
+    override public function destroy():Void {
+        #if sys
+        if (scriptSubstate != null) scriptSubstate.disposePython(true);
+        #end
+        super.destroy();
+    }
 
 	public function stepHit():Void
 	{

@@ -31,6 +31,10 @@ class Note extends FlxSprite
 
 	public var offsetX:Float = 0;
 	public var offsetY:Float = 0;
+    #if sys
+    // Tracks only rotation contributed by the native Python modchart.
+    public var pythonAngleOffset:Float = 0;
+    #end
 
 	private var earlyHitMult:Float = 0.5;
 

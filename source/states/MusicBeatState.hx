@@ -30,7 +30,8 @@ class MusicBeatState extends FlxUIState
 	#if sys
 	/** Refresh declarations without re-running UI creation hooks. */
 	public function loadStateScripts(reset:Bool = false):Void {
-		if (reset) scriptState = new ModScripts("state-hook");
+		if (reset) { scriptState.disposePython(); scriptState = new ModScripts("state-hook"); }
+        scriptState.pythonOwner = this;
 
 
 		scriptState.interp.variables.set("add", function(value:flixel.FlxObject) {
@@ -58,6 +59,10 @@ class MusicBeatState extends FlxUIState
 				Logger.log("Error: loading state script " + path + ": " + error);
 			}
 		}
+        if (stateName != null) {
+            for (path in system.python.PythonPaths.hookPaths("states/"+stateName+".py"))
+                scriptState.loadScript(path);
+        }
 		scriptState.interp.scriptObject = this;
 	}
 	#end
@@ -154,6 +159,13 @@ class MusicBeatState extends FlxUIState
 
 		curStep = lastChange.stepTime + Math.floor((Conductor.songPosition - lastChange.songTime) / Conductor.stepCrochet);
 	}
+
+    override public function destroy():Void {
+        #if sys
+        if (scriptState != null) scriptState.disposePython(true);
+        #end
+        super.destroy();
+    }
 
 	public function stepHit():Void
 	{

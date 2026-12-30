@@ -25,6 +25,9 @@ import haxe.io.Bytes;
 import haxe.io.BytesInput;
 import hscript.Parser;
 import hscript.Interp;
+import flixel.FlxState;
+import system.python.PythonScript;
+import system.python.PythonPaths;
 import sys.FileSystem;
 import sys.io.File;
 
@@ -409,6 +412,40 @@ class ModScripts {
 	public var parser = new Parser();
     public var scriptLog(default,null):ScriptLogContext;
     var logKind:String;
+    public var pythonOwner:FlxState;
+    public var lastCallOK(default,null):Bool = true;
+    var pythonScripts:Array<PythonScript> = [];
+
+    public function hasFunction(name:String):Bool {
+        if (Reflect.isFunction(interp.variables.get(name))) return true;
+        for (py in pythonScripts) if (py.hasFunction(name)) return true;
+        return false;
+    }
+
+    public function setScriptValue(name:String,value:Dynamic):Void {
+        interp.variables.set(name,value);
+        for (py in pythonScripts) py.setVariable(name,value);
+    }
+
+    public function disposePython(runDestroy:Bool = false):Void {
+        var old = pythonScripts;
+        pythonScripts = [];
+        for (py in old) {
+            if (runDestroy) py.call("destroy",[]);
+            py.close();
+        }
+    }
+
+    function loadPython(source:String,path:String):Bool {
+        if (!PythonPaths.allowed(path) || pythonOwner == null) return false;
+        for (py in pythonScripts) if (py.path == path) return true;
+        var py = new PythonScript(path,pythonOwner,function(name:String):Bool {
+            return Reflect.callMethod(null,interp.variables.get("switchState"),[name]) == true;
+        });
+        if (!py.load(source)) return false;
+        pythonScripts.push(py);
+        return true;
+    }
 
 	public function new(kind:String = "script") {
         logKind = kind;
@@ -507,9 +544,9 @@ class ModScripts {
         interp.variables.set("openSubState", function(substate:String, pauseGame:Bool = false):Void {
             if (PlayState.instance != null && FlxG.state == PlayState.instance && PlayState.instance.isChartSeeking)
                 return;
-            var modSubStatePath = ModPaths.script("data/substates/" + substate);
+            var modSubStatePath = PythonPaths.custom("substates/" + substate);
             if (modSubStatePath != null) {
-                if (ModPaths.exists(modSubStatePath)) {
+                if (AssetCatalog.exists(modSubStatePath,openfl.utils.AssetType.TEXT)) {
                     PlayState.instance.openSubState(Type.createInstance(ModScriptSubstate, [modSubStatePath]));
                 }
             }
@@ -563,12 +600,18 @@ class ModScripts {
     }
 
     public function loadScript(path:String):Bool {
+        if (PythonPaths.isPython(path)) {
+            if (!PythonPaths.allowed(path)) return false;
+            try { return loadPython(AssetCatalog.readText(path),path); }
+            catch (e:Dynamic) { Logger.warn("Python load: "+path+": "+e); return false; }
+        }
         var ok = scriptLog.loadFile(path);
         script = scriptLog.lastExpression;
         return ok;
     }
 
     public function runSource(source:String,path:String):Bool {
+        if (PythonPaths.isPython(path)) return loadPython(source,path);
         var ok = scriptLog.runSource(source,path);
         script = scriptLog.lastExpression;
         return ok;
@@ -577,8 +620,7 @@ class ModScripts {
     /** A successful or intentionally asynchronous mod hook owns the transition.
         Missing targets, explicit false, and script errors allow a normal fallback. */
     public function tryMenuHook():Bool {
-        var func = interp.variables.get("goToMenu");
-        if (func == null || !Reflect.isFunction(func)) return false;
+        if (!hasFunction("goToMenu")) return false;
         inMenuHook = true;
         menuSwitchAttempted = false;
         menuSwitchSucceeded = false;
@@ -601,7 +643,14 @@ class ModScripts {
     public function callFunction(funcName:String, ?args:Array<Dynamic>):Dynamic {
         if (interp == null || scriptLog == null) return null;
         var result = scriptLog.call(funcName,args);
-        if (inMenuHook && !scriptLog.lastCallOK) menuHookError = true;
+        lastCallOK = scriptLog.lastCallOK;
+        for (py in pythonScripts.copy()) {
+            if (!py.hasFunction(funcName)) continue;
+            var value = py.call(funcName,args);
+            lastCallOK = lastCallOK && py.lastCallOK;
+            if (value != null) result = value;
+        }
+        if (inMenuHook && !lastCallOK) menuHookError = true;
         return result;
     }
 
@@ -616,6 +665,7 @@ class ModScriptState extends MusicBeatState {
 	public var interp = new Interp();
 	public var parser = new Parser();
     public var scriptLog(default,null):ScriptLogContext;
+    var python:PythonScript;
 
     override public function new(scriptPath:String) {
         super();
@@ -737,9 +787,9 @@ class ModScriptState extends MusicBeatState {
         });
 
         interp.variables.set("openSubState", function(substate:String, pauseGame:Bool = false):Void {
-            var modSubStatePath = ModPaths.script("data/substates/" + substate);
+            var modSubStatePath = PythonPaths.custom("substates/" + substate);
             if (modSubStatePath != null) {
-                if (ModPaths.exists(modSubStatePath)) {
+                if (AssetCatalog.exists(modSubStatePath,openfl.utils.AssetType.TEXT)) {
                     PlayState.instance.openSubState(Type.createInstance(ModScriptSubstate, [modSubStatePath]));
                 }
             }
@@ -807,11 +857,27 @@ class ModScriptState extends MusicBeatState {
     public function loadScript():Void {
         // Preserve the previous state-construction failure semantics: a bad
         // state must not be reported as successfully opened by MenuRouter.
-        if (!scriptLog.loadFile(scriptPath)) throw "Could not load script: " + scriptPath;
+        if (PythonPaths.isPython(scriptPath)) {
+            python = new PythonScript(scriptPath,this);
+            if (!python.load(AssetCatalog.readText(scriptPath))) {
+                python.close();
+                throw "Could not load Python script: " + scriptPath;
+            }
+        } else if (!scriptLog.runSource(AssetCatalog.readText(scriptPath),scriptPath))
+            throw "Could not load script: " + scriptPath;
     }
 
     public function callFunction(funcName:String, ?args:Array<Dynamic>):Dynamic {
-        return scriptLog.call(funcName,args,true);
+        return python != null ? python.call(funcName,args) : scriptLog.call(funcName,args,true);
+    }
+
+    override public function destroy():Void {
+        if (python != null) {
+            python.call("destroy",[]);
+            python.close();
+            python = null;
+        }
+        super.destroy();
     }
 
     private function _errorHandler(error:hscript.Expr.Error) {
@@ -826,6 +892,7 @@ class ModScriptSubstate extends MusicBeatSubstate {
 	public var interp = new Interp();
 	public var parser = new Parser();
     public var scriptLog(default,null):ScriptLogContext;
+    var python:PythonScript;
 
     override public function new(scriptPath:String) {
         super();
@@ -952,9 +1019,9 @@ class ModScriptSubstate extends MusicBeatSubstate {
         });
 
         interp.variables.set("openSubState", function(substate:String, pauseGame:Bool = false):Void {
-            var modSubStatePath = ModPaths.script("data/substates/" + substate);
+            var modSubStatePath = PythonPaths.custom("substates/" + substate);
             if (modSubStatePath != null) {
-                if (ModPaths.exists(modSubStatePath)) {
+                if (AssetCatalog.exists(modSubStatePath,openfl.utils.AssetType.TEXT)) {
                     PlayState.instance.openSubState(Type.createInstance(ModScriptSubstate, [modSubStatePath]));
                 }
             }
@@ -1026,11 +1093,27 @@ class ModScriptSubstate extends MusicBeatSubstate {
     public function loadScript():Void {
         // Preserve the previous state-construction failure semantics: a bad
         // state must not be reported as successfully opened by MenuRouter.
-        if (!scriptLog.loadFile(scriptPath)) throw "Could not load script: " + scriptPath;
+        if (PythonPaths.isPython(scriptPath)) {
+            python = new PythonScript(scriptPath,this);
+            if (!python.load(AssetCatalog.readText(scriptPath))) {
+                python.close();
+                throw "Could not load Python script: " + scriptPath;
+            }
+        } else if (!scriptLog.runSource(AssetCatalog.readText(scriptPath),scriptPath))
+            throw "Could not load script: " + scriptPath;
     }
 
     public function callFunction(funcName:String, ?args:Array<Dynamic>):Dynamic {
-        return scriptLog.call(funcName,args,true);
+        return python != null ? python.call(funcName,args) : scriptLog.call(funcName,args,true);
+    }
+
+    override public function destroy():Void {
+        if (python != null) {
+            python.call("destroy",[]);
+            python.close();
+            python = null;
+        }
+        super.destroy();
     }
 
     private function _errorHandler(error:hscript.Expr.Error) {

@@ -8,6 +8,7 @@ import states.MainMenuState;
 #if sys
 import system.ModSupport.ModPaths;
 import system.ModSupport.ModScriptState;
+import system.python.PythonPaths;
 using StringTools;
 #end
 
@@ -31,7 +32,7 @@ class MenuRouter
 
         // A state may not define its own hook. Use the CURRENT active TitleState
         // hook, including when a mod was just enabled/disabled in the library.
-        if (!Std.isOfType(source, TitleState) && ModPaths.script("data/states/TitleState") != null) {
+        if (!Std.isOfType(source, TitleState) && (ModPaths.script("data/states/TitleState") != null || PythonPaths.find("states/TitleState.py") != null)) {
             Logger.info("Routing through active mod TitleState hook");
             FlxG.switchState(new TitleState(true));
             return;
@@ -51,8 +52,8 @@ class MenuRouter
         if (name.endsWith(".hx")) name = name.substr(0, name.length - 3);
         if (name.length == 0) return false;
         try {
-            var path = ModPaths.script("data/states/" + name);
-            if (path != null && ModPaths.exists(path)) {
+            var path = PythonPaths.custom("states/" + name);
+            if (AssetCatalog.exists(path,openfl.utils.AssetType.TEXT)) {
                 Logger.info("Opening custom state: " + name + " (" + path + ")");
                 StateTransition.switchTo(new ModScriptState(path));
                 return true;
