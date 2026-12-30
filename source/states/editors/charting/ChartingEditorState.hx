@@ -33,6 +33,8 @@ import haxe.Json;
 import lime.utils.Assets;
 import openfl.events.IOErrorEvent;
 import openfl.media.Sound;
+import openfl.media.SoundChannel;
+import openfl.media.SoundTransform;
 import openfl.net.FileReference;
 import openfl.utils.ByteArray;
 
@@ -205,8 +207,10 @@ class ChartingEditorState extends MusicBeatState
     var muteInst:Bool = false;
     static var hitsoundsEnabled:Bool = false;
     var hitsoundAsset:Sound;
-    var hitsoundPreviousTime:Float = -1;
-    var hitsoundWasPlaying:Bool = false;
+    var hitsoundClock:ChartHitsoundClock = new ChartHitsoundClock();
+    var hitsoundChannels:Array<SoundChannel> = [];
+    var hitsoundTransform:SoundTransform = new SoundTransform(0.55);
+    var hitsoundPlaybackFailed:Bool = false;
     var meterNumerator:Int = 4;
     var meterDenominator:Int = 4;
     var meterValue:FlxText;
@@ -1006,9 +1010,15 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     }
 
     function prepareHitsound():Bool {
+        hitsoundPlaybackFailed = false;
         if (hitsoundAsset != null) return true;
         try {
-            hitsoundAsset = openfl.utils.Assets.getSound(Paths.sound("chartHitsound"));
+            // Prefer the normal engine resolver. Explicit shared fallback also
+            // works when no current asset library has been selected yet.
+            var path = Paths.sound("chartHitsound");
+            if (!openfl.utils.Assets.exists(path))
+                path = Paths.sound("chartHitsound", "shared");
+            hitsoundAsset = openfl.utils.Assets.getSound(path);
         } catch (e:Dynamic) {
             Logger.warn("Chart editor: cannot load chartHitsound: " + e);
         }
@@ -1016,28 +1026,61 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         return hitsoundAsset != null;
     }
 
-    function resetHitsoundClock(time:Float, playing:Bool, includeStart:Bool = false):Void {
-        hitsoundPreviousTime = includeStart ? time - 0.001 : time;
-        hitsoundWasPlaying = playing;
+    function stopHitsoundChannels():Void {
+        for (channel in hitsoundChannels) if (channel != null) {
+            try { channel.stop(); } catch (_:Dynamic) {}
+        }
+        hitsoundChannels = [];
     }
 
-    // Only note HEAD crossings from the sorted chart index. Chords produce
-    // one tick, and a dropped frame never queues up a burst of old sounds.
+    function resetHitsoundClock(time:Float, playing:Bool, includeStart:Bool = false):Void {
+        stopHitsoundChannels();
+        hitsoundClock.reset(time, playing, includeStart);
+    }
+
+    function playHitsound():Void {
+        if (hitsoundAsset == null || hitsoundPlaybackFailed || FlxG.sound.muted || FlxG.sound.volume <= 0) return;
+        try {
+            // Play the already loaded Sound directly. No FlxSound creation,
+            // repeated loadEmbedded or global sound-list recycling on a tick.
+            if (hitsoundChannels.length >= 4) {
+                var old = hitsoundChannels.shift();
+                if (old != null) {
+                    try { old.stop(); } catch (_:Dynamic) {}
+                }
+            }
+            hitsoundTransform.volume = FlxG.sound.volume * 0.55;
+            var channel = hitsoundAsset.play(0, 0, hitsoundTransform);
+            if (channel != null) hitsoundChannels.push(channel);
+        } catch (e:Dynamic) {
+            hitsoundPlaybackFailed = true;
+            Logger.warn("Chart editor: cannot play hitsound: " + e);
+        }
+    }
+
+    // One tick per scheduling window (chords do not create a burst). The
+    // independent lookahead frontier prevents duplicate early hits during
+    // ordinary playback or jitter in the reported audio position.
     function updateHitsounds(time:Float):Void {
-        var playing = FlxG.sound.music.playing;
-        var previous = hitsoundPreviousTime;
-        var active = hitsoundWasPlaying;
-        resetHitsoundClock(time, playing);
-        if (!hitsoundsEnabled || hitsoundAsset == null || !playing || !active
-            || time <= previous || time - previous > 250) return;
+        var music = FlxG.sound.music;
+        if (!hitsoundsEnabled || hitsoundAsset == null || music == null || !music.playing) {
+            if (hitsoundClock.active) stopHitsoundChannels();
+            hitsoundClock.reset(time, false);
+            return;
+        }
+        if ((FlxG.sound.muted || FlxG.sound.volume <= 0) && hitsoundChannels.length > 0) stopHitsoundChannels();
+        var limit:Float = music.length;
+        if (loopSection && timing != null && loopIndex >= 0 && loopIndex < timing.count)
+            limit = Math.min(limit, timing.end(loopIndex) - 0.001);
+        if (!hitsoundClock.advance(time, true, limit)) return;
         var lo = 0;
         var hi = renderNotes.length;
         while (lo < hi) {
             var mid = (lo + hi) >> 1;
-            if (renderNotes[mid].time <= previous) lo = mid + 1; else hi = mid;
+            if (renderNotes[mid].time <= hitsoundClock.from) lo = mid + 1; else hi = mid;
         }
-        if (lo < renderNotes.length && renderNotes[lo].time <= time)
-            FlxG.sound.play(hitsoundAsset, 0.55);
+        if (lo < renderNotes.length && renderNotes[lo].time <= hitsoundClock.to)
+            playHitsound();
     }
 
     function togglePlayback(?force:Bool):Void {
@@ -1048,6 +1091,8 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             if (vocals.length > 0) vocals.time = FlxG.sound.music.time;
             FlxG.sound.music.play();
             if (_song.needsVoices && vocals.length > 0) vocals.play();
+            // Cue a note right at the start without waiting for another frame.
+            updateHitsounds(FlxG.sound.music.time);
         } else {
             FlxG.sound.music.pause();
             vocals.pause();
@@ -1562,7 +1607,6 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 
     function updatePlayhead():Void {
         var time:Float = FlxG.sound.music.time;
-        updateHitsounds(time);
         if (FlxG.sound.music.playing && loopSection && loopIndex < timing.count && time >= timing.end(loopIndex)) {
             seek(timing.start(loopIndex), false);
             time = FlxG.sound.music.time;
@@ -1583,6 +1627,8 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     override function update(elapsed:Float) {
         if (leaving || _file != null || system.StateTransition.isBusy()) return;
         if (modalClosing) { modalClosing = false; return; }
+        // Sound scheduling must run before waveform analysis/viewport work.
+        if (FlxG.sound.music != null) updateHitsounds(FlxG.sound.music.time);
         updateWaveformProgress();
         updatePlayhead();
         var panel = mouseOnPanel();
@@ -1999,11 +2045,11 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             applyPassedNoteStyle(head, ChartPassedNoteStyle.head(playheadY, head.y, span));
             if (holdEndPositions.exists(note)) {
                 var endY = holdEndPositions.get(note);
-                applyPassedNoteStyle(tailSprites.get(note),
-                    ChartPassedNoteStyle.body(playheadY, head.y, endY, span));
-                // Keep the hold end bright until it actually passes the line.
-                applyPassedNoteStyle(holdCaps.get(note),
-                    ChartPassedNoteStyle.cap(playheadY, endY, span));
+                // A sustain is one visual object: its ribbon and cap always
+                // have exactly the same tone, with no bright seam at the join.
+                var holdLevel = ChartPassedNoteStyle.sustain(playheadY, head.y, endY, span);
+                applyPassedNoteStyle(tailSprites.get(note), holdLevel);
+                applyPassedNoteStyle(holdCaps.get(note), holdLevel);
             }
         }
     }
@@ -3164,6 +3210,8 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         showStatus("Could not save chart");
 	}
     override public function destroy():Void {
+        stopHitsoundChannels();
+        hitsoundAsset = null;
         Conductor.clearTempoAutomation();
         if (_file != null) {
             _file.removeEventListener(openfl.events.Event.COMPLETE, onSaveComplete);

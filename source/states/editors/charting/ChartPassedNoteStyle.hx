@@ -20,11 +20,9 @@ class ChartPassedNoteStyle
     public static inline function head(playheadY:Float, noteY:Float, span:Float):Int
         return level((playheadY - noteY) / Math.max(1.0, span));
 
-    // The body gradually adopts the played tone as the hold progresses;
-    // a short hold never changes more abruptly than a regular note.
-    public static inline function body(playheadY:Float, noteY:Float, endY:Float, span:Float):Int
+    // A sustain gradually adopts the played tone as one visual object.
+    // The body and end cap share this level, avoiding an obvious bright join.
+    // A short hold never changes more abruptly than a regular note.
+    public static inline function sustain(playheadY:Float, noteY:Float, endY:Float, span:Float):Int
         return level((playheadY - noteY) / Math.max(Math.max(1.0, span), endY - noteY));
-
-    public static inline function cap(playheadY:Float, endY:Float, span:Float):Int
-        return head(playheadY, endY, span);
 }
