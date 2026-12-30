@@ -3,6 +3,7 @@ package states.editors.charting;
 import flixel.FlxG;
 import flixel.FlxSprite;
 import flixel.FlxSubState;
+import flixel.input.keyboard.FlxKey;
 import flixel.addons.ui.FlxUIInputText;
 import flixel.text.FlxText;
 import flixel.ui.FlxButton;
@@ -26,6 +27,10 @@ class TempoAutomationSubState extends FlxSubState {
     var dragY:Float;
     var finished:Bool = false;
     var keysReady:Bool = false;
+    var soundHotkeysSuspended:Bool = false;
+    var previousMuteKeys:Array<FlxKey>;
+    var previousVolumeDownKeys:Array<FlxKey>;
+    var previousVolumeUpKeys:Array<FlxKey>;
     var graph:FlxSprite;
     var timeInput:FlxUIInputText;
     var bpmInput:FlxUIInputText;
@@ -64,6 +69,7 @@ class TempoAutomationSubState extends FlxSubState {
 
     override public function create():Void {
         super.create();
+        suspendSoundHotkeys();
         var w = Std.int(Math.min(1060,FlxG.width-40));
         var h = Std.int(Math.min(590,FlxG.height-40));
         var x = Std.int((FlxG.width-w)/2);
@@ -132,6 +138,30 @@ class TempoAutomationSubState extends FlxSubState {
         }
         updateFields();
         redraw();
+    }
+
+    function suspendSoundHotkeys():Void {
+        if (soundHotkeysSuspended) return;
+        previousMuteKeys = FlxG.sound.muteKeys;
+        previousVolumeDownKeys = FlxG.sound.volumeDownKeys;
+        previousVolumeUpKeys = FlxG.sound.volumeUpKeys;
+        FlxG.sound.muteKeys = [];
+        FlxG.sound.volumeDownKeys = [];
+        FlxG.sound.volumeUpKeys = [];
+        soundHotkeysSuspended = true;
+    }
+
+    function restoreSoundHotkeys():Void {
+        if (!soundHotkeysSuspended) return;
+        FlxG.sound.muteKeys = previousMuteKeys;
+        FlxG.sound.volumeDownKeys = previousVolumeDownKeys;
+        FlxG.sound.volumeUpKeys = previousVolumeUpKeys;
+        soundHotkeysSuspended = false;
+    }
+
+    override public function destroy():Void {
+        restoreSoundHotkeys();
+        super.destroy();
     }
 
     inline function span():Float return duration/zoom;
@@ -315,6 +345,7 @@ class TempoAutomationSubState extends FlxSubState {
         var cb = result;
         result = null;
         if (cb != null) cb(value);
+        restoreSoundHotkeys();
         close();
     }
 }
