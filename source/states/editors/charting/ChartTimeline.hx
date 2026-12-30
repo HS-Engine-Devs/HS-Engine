@@ -27,7 +27,7 @@ class ChartTimeline
             starts.push(time);
             steps.push(step);
             stepLengths.push(15000.0 / (tempo == null ? bpm : tempo.bpmAt(time)));
-            var length = section.lengthInSteps > 0 ? section.lengthInSteps : 16;
+            var length = system.TimeSignature.sectionLength(section);
             step += length;
             time = tempo == null ? time + length * stepLengths[stepLengths.length - 1] : tempo.timeAt(step);
         }

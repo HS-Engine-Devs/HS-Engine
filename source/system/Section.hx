@@ -4,6 +4,7 @@ typedef SwagSection =
 {
 	var sectionNotes:Array<Dynamic>;
 	var lengthInSteps:Int;
+	var ?timeSignature:system.TimeSignature.MeterData;
 	var typeOfSection:Int;
 	var mustHitSection:Bool;
 	var bpm:Float;

@@ -112,6 +112,24 @@ class TempoMap {
         return valid.length == 0 ? null : new TempoMap(valid);
     }
 
+    /** Exact piecewise-constant clock for charts with explicit meter.
+        This does not write automation points into the saved chart. */
+    public static function fromSections(base:Float, sections:Array<system.Section.SwagSection>):TempoMap {
+        var bpm = Math.isFinite(base) && base > 0 ? base : 100.0;
+        var points:Array<TempoPoint> = [{time: 0, bpm: bpm, curve: "hold", tension: 0}];
+        var time:Float = 0;
+        for (section in sections) {
+            if (section.changeBPM && Math.isFinite(section.bpm) && section.bpm > 0 && section.bpm != bpm) {
+                bpm = section.bpm;
+                var point:TempoPoint = {time: time, bpm: bpm, curve: "hold", tension: 0};
+                if (time == 0) points[0] = point;
+                else points.push(point);
+            }
+            time += system.TimeSignature.sectionLength(section) * 15000.0 / bpm;
+        }
+        return new TempoMap(points);
+    }
+
     function new(valid:Array<TempoPoint>) {
         points = valid;
         for (p in points) tensions.push(tensionOf(p));
@@ -176,6 +194,9 @@ class TempoMap {
             return a.time + span*Math.max(0,Math.min(1,u));
         }
 
+        // All supported BPM curves are positive and monotone in accumulated
+        // steps. Use safeguarded Newton iterations with a bisection fallback
+        // to invert the exact integral, not a sampled approximation.
         var lo:Float = 0;
         var hi:Float = 1;
         var u = Math.max(0,Math.min(1,target/area(a,b,tension,1)));

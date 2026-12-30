@@ -5,6 +5,7 @@ import game.Event.ChartEvent;
 import game.Event.EventListData;
 import system.Conductor.BPMChangeEvent;
 import system.Section.SwagSection;
+import system.TimeSignature;
 import system.Song.SwagSong;
 import states.editors.charting.ChartEditorCatalog.ChartFile;
 import flixel.FlxG;
@@ -44,7 +45,7 @@ class ChartingEditorState extends MusicBeatState
 	var UI_box:FlxUITabMenu;
 
 	var validEvents:Array<EventListData> = [
-		{ eventName: "bpm change", var1Hint: "New BPM", var2Hint: null, info: "Changes the song tempo (ignored while Tempo automation is ON)" },
+		{ eventName: "bpm change", var1Hint: "New BPM", var2Hint: null, info: "Changes the song tempo (use section BPM or automation with explicit Time Signature)" },
 		{ eventName: "play animation", var1Hint: "Animation name", var2Hint: "Target (e.g., bf, dad)", info: "Plays a character's animation" },
 		{ eventName: "camera follow pos", var1Hint: "X (blank = auto)", var2Hint: "Y (blank = auto)", info: "Smoothly locks camera position; leave both blank to release" },
         { eventName: "camera focus", var1Hint: "auto / bf / dad / gf", var2Hint: null, info: "Changes the camera focus until the next focus event" },
@@ -199,6 +200,14 @@ class ChartingEditorState extends MusicBeatState
     var recordMode:Bool = false;
     var muteVocals:Bool = false;
     var muteInst:Bool = false;
+    static var hitsoundsEnabled:Bool = false;
+    var hitsoundAsset:Sound;
+    var hitsoundPreviousTime:Float = -1;
+    var hitsoundWasPlaying:Bool = false;
+    var meterNumerator:Int = 4;
+    var meterDenominator:Int = 4;
+    var meterValue:FlxText;
+    var meterDenomButton:FlxButton;
     var statusMessage:String = "";
     var statusTime:Float = 0;
     var toolsInfo:FlxText;
@@ -278,7 +287,9 @@ class ChartingEditorState extends MusicBeatState
                 section.lengthInSteps = Std.int(beats * 4);
                 Reflect.deleteField(section, "sectionBeats");
             }
-            if (!(section.lengthInSteps > 0)) section.lengthInSteps = 16;
+            section.lengthInSteps = TimeSignature.sectionLength(section);
+            if (Reflect.hasField(section, "timeSignature") && TimeSignature.read(section) == null)
+                Reflect.deleteField(section, "timeSignature");
             if (!(section.bpm > 0) || !Math.isFinite(section.bpm)) section.bpm = _song.bpm;
             if (section.sectionNotes == null) section.sectionNotes = [];
             for (note in section.sectionNotes) {
@@ -761,6 +772,21 @@ class ChartingEditorState extends MusicBeatState
             FlxG.sound.music.volume = muteInst ? 0 : 0.6;
         };
         tab.add(check_mute_inst);
+        var check_hitsounds = ChartEditorTheme.check(panelW - 162, 389, "Hitsounds", 146);
+        check_hitsounds.checked = hitsoundsEnabled;
+        check_hitsounds.callback = function() {
+            hitsoundsEnabled = check_hitsounds.checked;
+            if (hitsoundsEnabled && !prepareHitsound()) {
+                hitsoundsEnabled = false;
+                check_hitsounds.checked = false;
+            }
+            resetHitsoundClock(FlxG.sound.music.time, FlxG.sound.music.playing);
+        };
+        tab.add(check_hitsounds);
+        if (hitsoundsEnabled && !prepareHitsound()) {
+            hitsoundsEnabled = false;
+            check_hitsounds.checked = false;
+        }
         var check_waveform = ChartEditorTheme.check(16, 421, "Show waveform", 250);
         check_waveform.checked = showWaveform;
         check_waveform.callback = function() {
@@ -811,7 +837,7 @@ class ChartingEditorState extends MusicBeatState
         tab.add(ChartEditorTheme.heading(16, 14, panelW - 32, "Section properties"));
         tab.add(ChartEditorTheme.caption(16, 52, half, "LENGTH (STEPS)"));
         tab.add(ChartEditorTheme.caption(28 + half, 52, half, "SECTION BPM"));
-        stepperLength = ChartEditorTheme.stepper(16, 74, 4, 16, 4, 999);
+        stepperLength = ChartEditorTheme.stepper(16, 74, 1, 16, 1, 999);
         stepperLength.name = "section_length";
         stepperSectionBPM = ChartEditorTheme.stepper(28 + half, 74, 1, Conductor.bpm, 1, 999);
         stepperSectionBPM.name = "section_bpm";
@@ -828,20 +854,69 @@ class ChartingEditorState extends MusicBeatState
         tab.add(check_changeBPM);
         tab.add(check_altAnim);
 
-        tab.add(ChartEditorTheme.heading(16, 246, panelW - 32, "Section actions"));
-        tab.add(ChartEditorTheme.caption(16, 284, panelW - 32, "COPY FROM N SECTIONS BACK"));
-        copyStepper = ChartEditorTheme.stepper(16, 305, 1, 1, 1, 999);
+        tab.add(ChartEditorTheme.caption(16, 226, panelW - 32, "TIME SIGNATURE / ONE BAR"));
+        tab.add(ChartEditorTheme.button(16, 246, 34, 28, "-", function() {
+            meterNumerator = Std.int(Math.max(1, meterNumerator - 1));
+            updateMeterDraft();
+        }));
+        meterValue = ChartEditorTheme.text(56, 249, 86, "4/4", 18, ChartEditorTheme.ACCENT, "center");
+        tab.add(meterValue);
+        tab.add(ChartEditorTheme.button(148, 246, 34, 28, "+", function() {
+            meterNumerator = Std.int(Math.min(32, meterNumerator + 1));
+            updateMeterDraft();
+        }));
+        meterDenomButton = ChartEditorTheme.button(194, 246, panelW - 210, 28, "Denominator: 4", function() {
+            var choices = TimeSignature.denominators;
+            meterDenominator = choices[(choices.indexOf(meterDenominator) + 1) % choices.length];
+            updateMeterDraft();
+        });
+        tab.add(meterDenomButton);
+        tab.add(ChartEditorTheme.button(16, 282, half, 28, "Apply section", function() applyMeter(false), "primary"));
+        tab.add(ChartEditorTheme.button(28 + half, 282, half, 28, "Apply onward", function() applyMeter(true)));
+
+        tab.add(ChartEditorTheme.heading(16, 330, panelW - 32, "Section actions"));
+        tab.add(ChartEditorTheme.caption(16, 361, panelW - 32, "COPY FROM N SECTIONS BACK"));
+        copyStepper = ChartEditorTheme.stepper(16, 382, 1, 1, 1, 999);
         tab.add(copyStepper);
-        tab.add(ChartEditorTheme.button(28 + half, 302, half, 34, "Copy Section", function() copySection(Std.int(copyStepper.value)), "primary"));
-        tab.add(ChartEditorTheme.button(16, 355, panelW - 32, 34, "Swap Sides", function() {
+        tab.add(ChartEditorTheme.button(28 + half, 379, half, 34, "Copy Section", function() copySection(Std.int(copyStepper.value)), "primary"));
+        tab.add(ChartEditorTheme.button(16, 426, panelW - 32, 34, "Swap Sides", function() {
             recordUndoState();
             for (note in _song.notes[curSection].sectionNotes) note[1] = (note[1] + 4) % 8;
             updateGrid();
         }));
-        tab.add(ChartEditorTheme.button(16, 420, half, 34, "Clear Section", clearSection, "danger"));
-        tab.add(ChartEditorTheme.button(28 + half, 420, half, 34, "Clear Song", clearSong, "danger"));
-        tab.add(ChartEditorTheme.caption(16, 465, panelW - 32, "Ctrl+Z restores cleared notes."));
+        tab.add(ChartEditorTheme.button(16, 472, half, 34, "Clear Section", clearSection, "danger"));
+        tab.add(ChartEditorTheme.button(28 + half, 472, half, 34, "Clear Song", clearSong, "danger"));
+        tab.add(ChartEditorTheme.caption(16, 518, panelW - 32, "Ctrl+Z restores edits."));
         UI_box.addGroup(tab);
+    }
+
+    function updateMeterDraft():Void {
+        if (meterValue != null) meterValue.text = meterNumerator + "/" + meterDenominator;
+        if (meterDenomButton != null) meterDenomButton.label.text = "Denominator: " + meterDenominator;
+    }
+
+    function applyMeter(onward:Bool):Void {
+        var meter:system.TimeSignature.MeterData = {numerator: meterNumerator, denominator: meterDenominator};
+        var length = TimeSignature.barSteps(meter);
+        var end = onward ? _song.notes.length : curSection + 1;
+        var changed = false;
+        for (i in curSection...end) {
+            var sec = _song.notes[i];
+            var old = TimeSignature.read(sec);
+            if (old == null || old.numerator != meter.numerator || old.denominator != meter.denominator || sec.lengthInSteps != length) {
+                changed = true;
+                break;
+            }
+        }
+        if (!changed) return;
+        recordUndoState();
+        for (i in curSection...end) {
+            var sec = _song.notes[i];
+            sec.timeSignature = {numerator: meter.numerator, denominator: meter.denominator};
+            sec.lengthInSteps = length;
+        }
+        refreshTimingEdit();
+        showStatus("Time signature " + TimeSignature.label(meter) + " / " + length + " steps per bar");
     }
 
     var sustainInput:FlxUIInputText;
@@ -893,6 +968,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     function loadSong(daSong:String):Void
     {
         Logger.debug("Preparing chart audio: " + daSong);
+        resetHitsoundClock(0, false);
         resetAudioWaveforms();
         audioSong = daSong;
         if (FlxG.sound.music != null) FlxG.sound.music.stop();
@@ -926,8 +1002,44 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         };
     }
 
+    function prepareHitsound():Bool {
+        if (hitsoundAsset != null) return true;
+        try {
+            hitsoundAsset = openfl.utils.Assets.getSound(Paths.sound("chartHitsound"));
+        } catch (e:Dynamic) {
+            Logger.warn("Chart editor: cannot load chartHitsound: " + e);
+        }
+        if (hitsoundAsset == null) showStatus("Hitsound asset missing (assets/sounds/shared/chartHitsound)");
+        return hitsoundAsset != null;
+    }
+
+    function resetHitsoundClock(time:Float, playing:Bool, includeStart:Bool = false):Void {
+        hitsoundPreviousTime = includeStart ? time - 0.001 : time;
+        hitsoundWasPlaying = playing;
+    }
+
+    // Only note HEAD crossings from the sorted chart index. Chords produce
+    // one tick, and a dropped frame never queues up a burst of old sounds.
+    function updateHitsounds(time:Float):Void {
+        var playing = FlxG.sound.music.playing;
+        var previous = hitsoundPreviousTime;
+        var active = hitsoundWasPlaying;
+        resetHitsoundClock(time, playing);
+        if (!hitsoundsEnabled || hitsoundAsset == null || !playing || !active
+            || time <= previous || time - previous > 250) return;
+        var lo = 0;
+        var hi = renderNotes.length;
+        while (lo < hi) {
+            var mid = (lo + hi) >> 1;
+            if (renderNotes[mid].time <= previous) lo = mid + 1; else hi = mid;
+        }
+        if (lo < renderNotes.length && renderNotes[lo].time <= time)
+            FlxG.sound.play(hitsoundAsset, 0.55);
+    }
+
     function togglePlayback(?force:Bool):Void {
         var play:Bool = force == null ? !FlxG.sound.music.playing : force;
+        resetHitsoundClock(FlxG.sound.music.time, play, play);
         if (play) {
             if (loopSection) loopIndex = curSection;
             if (vocals.length > 0) vocals.time = FlxG.sound.music.time;
@@ -947,6 +1059,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         if (pause) togglePlayback(false);
         var pos = FlxMath.bound(time, 0, audioLimit());
         FlxG.sound.music.time = pos;
+        resetHitsoundClock(pos, FlxG.sound.music.playing);
         if (vocals.length > 0) vocals.time = pos;
         ensureSections(pos);
         var section = timing.sectionAt(pos);
@@ -963,8 +1076,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         var endStep:Float = timing.steps[timing.count];
         var extended = false;
         while (time >= end && _song.notes.length < 10000) {
-            addSection();
-            endStep += 16;
+            endStep += addSection();
             end = timing.timeAt(endStep);
             extended = true;
         }
@@ -1195,7 +1307,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         bpmTxt.text = FlxMath.roundDecimal(Conductor.bpm, 1) + " BPM";
         if (tempoModeLabel != null) tempoModeLabel.text = timing.tempo != null ? "TEMPO / AUTO" : "CURRENT TEMPO";
         var mustHit = _song.notes[curSection].mustHitSection;
-        sectionLabel.text = "Section " + curSection + " / " + (_song.notes.length - 1) + "\nTURN: " + (mustHit ? "PLAYER" : "OPPONENT");
+        sectionLabel.text = "Section " + curSection + " / " + (_song.notes.length - 1) + "\n" + TimeSignature.label(TimeSignature.of(_song.notes[curSection])) + " | " + (mustHit ? "PLAYER" : "OPPONENT");
         sectionLabel.color = roleColor(mustHit);
         chartMetrics.text = "Notes   " + totalNotes + "\nEvents  " + _song.events.length
             + "\nSelect  " + selectionNotes.length + "N / " + selectionEvents.length + "E";
@@ -1281,7 +1393,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             var nums:FlxUINumericStepper = cast sender;
             switch (nums.name) {
                 case "section_length":
-                    var value = Std.int(Math.max(4, nums.value));
+                    var value = Std.int(Math.max(1, nums.value));
                     if (sec.lengthInSteps != value) {
                         recordUndoState();
                         sec.lengthInSteps = value;
@@ -1447,9 +1559,11 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 
     function updatePlayhead():Void {
         var time:Float = FlxG.sound.music.time;
+        updateHitsounds(time);
         if (FlxG.sound.music.playing && loopSection && loopIndex < timing.count && time >= timing.end(loopIndex)) {
             seek(timing.start(loopIndex), false);
             time = FlxG.sound.music.time;
+            resetHitsoundClock(time, true, true);
         }
         ensureSections(time);
         var section = timing.sectionAt(time);
@@ -1691,8 +1805,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             var end = timing.start(timing.count);
             var endStep:Float = timing.steps[timing.count];
             while (_song.notes.length <= sec && end <= audioLimit() && _song.notes.length < 10000) {
-                addSection();
-                endStep += 16;
+                endStep += addSection();
                 end = timing.timeAt(endStep);
             }
             rebuildTiming();
@@ -1735,6 +1848,10 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         check_altAnim.checked = sec.altAnim;
         check_changeBPM.checked = sec.changeBPM;
         stepperSectionBPM.value = sec.bpm;
+        var meter = TimeSignature.of(sec);
+        meterNumerator = meter.numerator;
+        meterDenominator = meter.denominator;
+        updateMeterDraft();
         if (jumpStepper != null) jumpStepper.value = curSection;
         syncingUI = false;
         updateHeads();
@@ -1848,6 +1965,26 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             playheadGlow.y = y - 3;
         }
         refreshViewport(time);
+        updatePassedNotes(time);
+    }
+
+    // Visual state is derived from transport, not from an irreversible hit flag.
+    // Rewinding restores upcoming arrows even when the viewport isn't rebuilt.
+    function updatePassedNotes(time:Float):Void {
+        for (note in noteSprites.keys()) {
+            var head = noteSprites.get(note);
+            var headTime:Float = note[0];
+            var fade = Math.max(0, Math.min(1, (time - headTime) / 85));
+            var selected = head.shader != null;
+            head.alpha = 1 - fade * (selected ? 0.38 : 0.72);
+            if (tailSprites.exists(note)) {
+                // Keep an active hold readable; fade its ribbon and cap once it ends.
+                var tailFade = Math.max(0, Math.min(1, (time - headTime - holdLength(note)) / 85));
+                var alpha = (selected ? 0.92 : 0.8) * (1 - tailFade * (selected ? 0.38 : 0.68));
+                tailSprites.get(note).alpha = alpha;
+                if (holdCaps.exists(note)) holdCaps.get(note).alpha = alpha;
+            }
+        }
     }
 
     inline function roleColor(player:Bool):Int return player ? ChartEditorTheme.ACCENT : ChartEditorTheme.PURPLE;
@@ -1902,7 +2039,8 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         for (side in 0...2) {
             var player = ChartTimeline.playerLane(side * 4, mustHit);
             var tag = ChartEditorTheme.text(side * GRID_SIZE * 4 + 4, y, GRID_SIZE * 4 - 8,
-                player ? "PLAYER" : "OPPONENT", fontSize, roleColor(player), "center");
+                (player ? "PLAYER" : "OPPONENT") + (side == 0 ? " / " + TimeSignature.label(TimeSignature.of(_song.notes[sec])) : ""),
+                fontSize, roleColor(player), "center");
             // Draw labels below notes so an arrow at the section start remains clickable.
             labels.push(tag);
         }
@@ -2025,11 +2163,13 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                 if (!gridChunks.exists(key)) {
                     var absolute = timing.steps[sec] + local;
                     var mustHit = _song.notes[sec].mustHitSection;
-                    var textureKey = chunkLength + ":" + (local == 0) + ":" + mustHit;
+                    var meter = TimeSignature.of(_song.notes[sec]);
+                    var textureKey = chunkLength + ":" + (local == 0) + ":" + mustHit + ":" + TimeSignature.label(meter)
+                        + ":" + (local % TimeSignature.barSteps(meter));
                     var texture = gridTextures.get(textureKey);
                     if (texture == null) {
                         texture = new FlxSprite();
-                        drawGridTile(texture, local, chunkLength, mustHit);
+                        drawGridTile(texture, local, chunkLength, mustHit, meter);
                         gridTextures.set(textureKey, texture);
                     }
                     var tile = new FlxSprite(-GRID_SIZE, absolute * pixelsPerStep()).loadGraphic(texture.graphic);
@@ -2143,7 +2283,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         }
     }
 
-    function drawGridTile(tile:FlxSprite, local:Int, length:Int, mustHit:Bool):Void {
+    function drawGridTile(tile:FlxSprite, local:Int, length:Int, mustHit:Bool, meter:system.TimeSignature.MeterData):Void {
         var h = Std.int(length * pixelsPerStep());
         var w = GRID_SIZE * 9;
         tile.makeGraphic(w, h, ChartEditorTheme.BG, true);
@@ -2167,8 +2307,15 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                 bitmap.fillRect(new openfl.geom.Rectangle(0, y, w, 1), 0xFF334355);
             tick++;
         }
-        for (row in 0...length) if ((local + row) % 4 == 0)
-            bitmap.fillRect(new openfl.geom.Rectangle(0, row * pixelsPerStep(), w, 2), 0xFF526982);
+        var beatSteps = TimeSignature.beatSteps(meter);
+        var barSteps = TimeSignature.barSteps(meter);
+        for (row in 0...length) {
+            var pos = local + row;
+            if (pos % barSteps == 0)
+                bitmap.fillRect(new openfl.geom.Rectangle(0, row * pixelsPerStep(), w, 3), 0xFF7895AB);
+            else if (pos % beatSteps == 0)
+                bitmap.fillRect(new openfl.geom.Rectangle(0, row * pixelsPerStep(), w, 2), 0xFF526982);
+        }
         bitmap.fillRect(new openfl.geom.Rectangle(GRID_SIZE * 5, 0, 2, h), ChartEditorTheme.BG);
         // Persistent color rails + a two-color section edge make a swap obvious at every zoom.
         bitmap.fillRect(new openfl.geom.Rectangle(GRID_SIZE, 0, 2, h), roleColor(mustHit));
@@ -2269,9 +2416,11 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         return wave;
     }
 
-    private function addSection(lengthInSteps:Int = 16):Void {
+    private function addSection(lengthInSteps:Int = 0):Int {
+        var previous = _song.notes.length == 0 ? null : TimeSignature.read(_song.notes[_song.notes.length - 1]);
+        var length = lengthInSteps > 0 ? lengthInSteps : previous == null ? 16 : TimeSignature.barSteps(previous);
         var sec:SwagSection = {
-            lengthInSteps: lengthInSteps,
+            lengthInSteps: length,
             bpm: _song.bpm,
             changeBPM: false,
             mustHitSection: true,
@@ -2279,7 +2428,9 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             typeOfSection: 0,
             altAnim: false
         };
+        if (previous != null) sec.timeSignature = previous;
         _song.notes.push(sec);
+        return length;
     }
 
     function clearSelection():Void {

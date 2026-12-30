@@ -91,6 +91,7 @@ class PlayState extends MusicBeatState
     public var chartSeekTarget(default, null):Float = 0;
     private var chartSeekRestoreReady:Bool = false;
     private var automationTimeline:states.editors.charting.ChartTimeline;
+    private var meterChart:Bool = false;
     private var seekReplayTimeline:states.editors.charting.ChartTimeline;
     private var seekReplayEvents:Array<ChartEvent> = [];
     private var seekReplayEventIndex:Int = 0;
@@ -457,7 +458,9 @@ class PlayState extends MusicBeatState
 			+ " | mode=" + (chartTestMode ? "CHART TEST" : isStoryMode ? "STORY" : "FREEPLAY")
 			+ " | events=" + songEvents.length);
 		Conductor.mapBPMChanges(SONG);
-        automationTimeline = Conductor.tempoMap == null ? null : new states.editors.charting.ChartTimeline(SONG.bpm, SONG.notes, SONG.tempoAutomation);
+        meterChart = system.TimeSignature.hasMeter(SONG.notes);
+        automationTimeline = Conductor.tempoMap != null || system.TimeSignature.variableSections(SONG.notes)
+            ? new states.editors.charting.ChartTimeline(SONG.bpm, SONG.notes, SONG.tempoAutomation) : null;
         Conductor.changeBPM(SONG.bpm);
         Conductor.syncTempo(0);
         if (chartTestMode) {
@@ -1757,6 +1760,11 @@ class PlayState extends MusicBeatState
 		if (SONG.notes[sectionForStep()] != null){
 			variables.set('mustHitSection', SONG.notes[sectionForStep()].mustHitSection);
 			variables.set('altAnim', SONG.notes[sectionForStep()].altAnim);
+            var meter = system.TimeSignature.of(SONG.notes[sectionForStep()]);
+            variables.set("timeSignatureNumerator", meter.numerator);
+            variables.set("timeSignatureDenominator", meter.denominator);
+            variables.set("beatInBar", 0);
+            variables.set("barInSection", 0);
 		}
 
         // A broken top-level script is logged by its interpreter; don't
@@ -1811,6 +1819,13 @@ class PlayState extends MusicBeatState
         if (sectionIndex >= 0 && sectionIndex < SONG.notes.length && SONG.notes[sectionIndex] != null) {
             setOnScripts("mustHitSection", SONG.notes[sectionIndex].mustHitSection);
             setOnScripts("altAnim", SONG.notes[sectionIndex].altAnim);
+            var meter = system.TimeSignature.of(SONG.notes[sectionIndex]);
+            setOnScripts("timeSignatureNumerator", meter.numerator);
+            setOnScripts("timeSignatureDenominator", meter.denominator);
+            var start = automationTimeline == null ? sectionIndex * 16 : automationTimeline.steps[sectionIndex];
+            var local = Std.int(Math.max(0, curStep - start));
+            setOnScripts("beatInBar", Std.int(local / system.TimeSignature.beatSteps(meter)) % meter.numerator);
+            setOnScripts("barInSection", Std.int(local / system.TimeSignature.barSteps(meter)));
         }
     }
 
@@ -5647,8 +5662,8 @@ class PlayState extends MusicBeatState
         // Audio can briefly report a time slightly before the destination.
         // Do not call a script/engine event already executed in replay.
         if (startedInChartEditor && chartSeekTarget > 0 && curStep < seekReplayStep) return;
-		super.stepHit();
         if (automationTimeline != null) curSection = sectionForStep();
+		super.stepHit();
 
 		#if sys
         publishScriptTiming(sectionForStep());
@@ -5662,6 +5677,16 @@ class PlayState extends MusicBeatState
 			resyncVocals();
 		}
 
+        if (meterChart && automationTimeline != null && curStep >= 0) {
+            var sec = sectionForStep();
+            var meter = system.TimeSignature.of(SONG.notes[sec]);
+            var local = curStep - automationTimeline.steps[sec];
+            if (local % system.TimeSignature.barSteps(meter) == 0
+                && Config.camZooms && camZooming && FlxG.camera.zoom < 1.35) {
+                FlxG.camera.zoom += 0.015;
+                camHUD.zoom += 0.03;
+            }
+        }
         applyBuiltInStepEvents();
     }
 
@@ -5738,7 +5763,7 @@ class PlayState extends MusicBeatState
 			camHUD.zoom += 0.03;
 		}
 
-		if (Config.camZooms && camZooming && FlxG.camera.zoom < 1.35 && curBeat % 4 == 0)
+		if (!meterChart && Config.camZooms && camZooming && FlxG.camera.zoom < 1.35 && curBeat % 4 == 0)
 		{
 			FlxG.camera.zoom += 0.015;
 			camHUD.zoom += 0.03;

@@ -39,9 +39,11 @@ class Conductor
 	{
 		bpmChangeMap = [];
         tempoMap = TempoMap.create(song.tempoAutomation, song.bpm);
+        if (tempoMap == null && TimeSignature.hasMeter(song.notes))
+            tempoMap = TempoMap.fromSections(song.bpm, song.notes);
         if (tempoMap != null) {
             syncTempo(0);
-            Logger.info("Tempo automation: " + tempoMap.points.length + " points");
+            Logger.info("Tempo clock: " + tempoMap.points.length + " points");
             return;
         }
 		var curBPM:Float = song.bpm;
@@ -63,7 +65,7 @@ class Conductor
 				bpmChangeMap.push(event);
 			}
 
-			var deltaSteps:Int = song.notes[i].lengthInSteps;
+			var deltaSteps:Int = TimeSignature.sectionLength(song.notes[i]);
 			totalSteps += deltaSteps;
 			totalPos += ((60 / curBPM) * 1000 / 4) * deltaSteps;
 		}

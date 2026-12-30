@@ -97,6 +97,9 @@ class Song
 	{
 		var swagShit:SwagSong = cast Json.parse(rawJson).song;
 		swagShit.validScore = true;
+        if (swagShit.notes != null) for (section in swagShit.notes)
+            if (TimeSignature.read(section) != null)
+                section.lengthInSteps = TimeSignature.sectionLength(section);
 		return swagShit;
 	}
 }
