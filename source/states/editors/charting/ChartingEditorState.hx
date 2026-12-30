@@ -173,6 +173,9 @@ class ChartingEditorState extends MusicBeatState
     var noteSprites:haxe.ds.ObjectMap<Array<Dynamic>, FlxSprite> = new haxe.ds.ObjectMap();
     var tailSprites:haxe.ds.ObjectMap<Array<Dynamic>, FlxSprite> = new haxe.ds.ObjectMap();
     var holdCaps:haxe.ds.ObjectMap<Array<Dynamic>, FlxSprite> = new haxe.ds.ObjectMap();
+    // Musical endpoints cached with the visible sustains, not recomputed each frame.
+    var holdEndPositions:haxe.ds.ObjectMap<Array<Dynamic>, Float> = new haxe.ds.ObjectMap();
+    var passedNoteShaders:Map<Int, shaders.ChartPassedNoteShader> = new Map();
     var holdCapGroup:FlxTypedGroup<FlxSprite> = new FlxTypedGroup();
     var eventSprites:haxe.ds.ObjectMap<ChartEvent, Event> = new haxe.ds.ObjectMap();
     var renderNotes:Array<{data:Array<Dynamic>, time:Float, endTime:Float}> = [];
@@ -1009,7 +1012,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         } catch (e:Dynamic) {
             Logger.warn("Chart editor: cannot load chartHitsound: " + e);
         }
-        if (hitsoundAsset == null) showStatus("Hitsound asset missing (assets/sounds/shared/chartHitsound)");
+        if (hitsoundAsset == null) showStatus("Hitsound asset missing (assets/shared/sounds/chartHitsound)");
         return hitsoundAsset != null;
     }
 
@@ -1965,24 +1968,42 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             playheadGlow.y = y - 3;
         }
         refreshViewport(time);
-        updatePassedNotes(time);
+        updatePassedNotes(y);
     }
 
-    // Visual state is derived from transport, not from an irreversible hit flag.
-    // Rewinding restores upcoming arrows even when the viewport isn't rebuilt.
-    function updatePassedNotes(time:Float):Void {
+    function applyPassedNoteStyle(sprite:FlxSprite, level:Int):Void {
+        // Selected notes take priority over the played state. Never replace
+        // their existing blue selection shader or alter their opacity.
+        if (sprite == null || sprite.shader == selectShader) return;
+        var style:shaders.ChartPassedNoteShader = null;
+        if (level > 0) {
+            style = passedNoteShaders.get(level);
+            if (style == null) {
+                style = new shaders.ChartPassedNoteShader(level / ChartPassedNoteStyle.LEVELS);
+                passedNoteShaders.set(level, style);
+            }
+        }
+        // Re-use one immutable shader per step of the transition. No per-note
+        // uniform writes (which would corrupt other sprites in a shared batch).
+        if (sprite.shader != style) sprite.shader = style;
+    }
+
+    // No opacity animation: the noteskin keeps its original coverage.
+    // Compute the treatment from the current playhead for natural rewinding
+    // and scrubbing, even if the cached viewport does not need rebuilding.
+    function updatePassedNotes(playheadY:Float):Void {
+        var span = ChartPassedNoteStyle.fadeSpan(noteSize());
         for (note in noteSprites.keys()) {
             var head = noteSprites.get(note);
-            var headTime:Float = note[0];
-            var fade = Math.max(0, Math.min(1, (time - headTime) / 85));
-            var selected = head.shader != null;
-            head.alpha = 1 - fade * (selected ? 0.38 : 0.72);
-            if (tailSprites.exists(note)) {
-                // Keep an active hold readable; fade its ribbon and cap once it ends.
-                var tailFade = Math.max(0, Math.min(1, (time - headTime - holdLength(note)) / 85));
-                var alpha = (selected ? 0.92 : 0.8) * (1 - tailFade * (selected ? 0.38 : 0.68));
-                tailSprites.get(note).alpha = alpha;
-                if (holdCaps.exists(note)) holdCaps.get(note).alpha = alpha;
+            if (head.shader == selectShader) continue;
+            applyPassedNoteStyle(head, ChartPassedNoteStyle.head(playheadY, head.y, span));
+            if (holdEndPositions.exists(note)) {
+                var endY = holdEndPositions.get(note);
+                applyPassedNoteStyle(tailSprites.get(note),
+                    ChartPassedNoteStyle.body(playheadY, head.y, endY, span));
+                // Keep the hold end bright until it actually passes the line.
+                applyPassedNoteStyle(holdCaps.get(note),
+                    ChartPassedNoteStyle.cap(playheadY, endY, span));
             }
         }
     }
@@ -2079,6 +2100,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         noteSprites.clear();
         tailSprites.clear();
         holdCaps.clear();
+        holdEndPositions.clear();
         eventSprites.clear();
         noteSources.clear();
     }
@@ -2220,7 +2242,9 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                     // scaled with zoom so the join stays clean at all grid sizes.
                     var startY = sprite.y + sprite.height * 0.42;
                     // Compute both endpoints in musical step space, even across BPM changes.
-                    var length = worldY(item.endTime) - worldY(item.time);
+                    var endY = worldY(item.endTime);
+                    var length = endY - sprite.y;
+                    holdEndPositions.set(n, endY);
                     var sustain = noteArt.editorHold(lane, type, sprite, center, startY, length, selected);
                     // The entire selected hold receives the same blue ink accent
                     // as its head, including the seamless ribbon and rounded cap.
@@ -2241,6 +2265,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             curRenderedNotes.remove(sprite, true);
             sprite.destroy();
             noteSprites.remove(n);
+            holdEndPositions.remove(n);
             if (tailSprites.exists(n)) {
                 var tail = tailSprites.get(n);
                 curRenderedSustains.remove(tail, true);
