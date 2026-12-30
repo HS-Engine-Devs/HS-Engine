@@ -1,6 +1,8 @@
 package states;
 
 import flixel.FlxG;
+import flixel.input.keyboard.FlxKey;
+import substates.KeyBindMenu;
 import flixel.FlxSprite;
 import flixel.text.FlxText;
 import flixel.util.FlxColor;
@@ -18,7 +20,14 @@ class OptionsState extends MusicBeatState {
 	private static var curSelected:Int = 0;
 	private var grpOptions:FlxTypedGroup<Alphabet>;
 
+    // Keep the expensive Controls UI for this OptionsState only; Preferences
+    // and all other states retain their ordinary destruction behavior.
+    private var controlsMenu:KeyBindMenu;
+    private var waitForMenuRelease:Bool = false;
+
     override function create() {
+        persistentUpdate = false;
+        destroySubStates = true;
 		#if desktop
 		DiscordClient.changePresence("In the Options Menu", null);
 		#end
@@ -42,44 +51,80 @@ class OptionsState extends MusicBeatState {
 		super.create();
 	}
 
-	override function closeSubState() {
-		super.closeSubState();
-		Config.save();
-		Logger.info("Preferences saved after closing options panel");
-	}
+    override function closeSubState() {
+        var closing = subState;
+        var isControls = controlsMenu != null && closing == controlsMenu;
+        if (isControls) destroySubStates = false;
+        super.closeSubState();
+        if (closing == null) return;
 
-	override function update(elapsed:Float) {
-        if (system.StateTransition.isBusy()) {
+        // The same BACKSPACE/ESCAPE press must not leave Options as well.
+        waitForMenuRelease = true;
+        if (isControls) {
+            // KeyBindMenu has already saved changed bindings. Avoid another
+            // synchronous disk flush and retain its graphics for reopening.
+            Logger.info("Controls menu closed (preview retained)");
+        } else {
+            Config.save();
+            Logger.info("Preferences saved after closing options panel");
+        }
+    }
+
+    override function update(elapsed:Float) {
+        if (system.StateTransition.isBusy() || subState != null) {
+            super.update(elapsed);
+            return;
+        }
+        if (waitForMenuRelease) {
+            if (!FlxG.keys.anyPressed([FlxKey.ENTER, FlxKey.SPACE, FlxKey.Z,
+                FlxKey.BACKSPACE, FlxKey.ESCAPE])) waitForMenuRelease = false;
             super.update(elapsed);
             return;
         }
         if (controls.UP_P)
-			changeSelection(-1);
-		if (controls.DOWN_P)
-			changeSelection(1);
-		if (controls.ACCEPT) {
-			var selected = options[curSelected];
-			openSelectedOption(selected);
-			if (selected == 'Exit') return;
-		}
-		if (controls.BACK) {
-			system.MenuRouter.open(this);
-			return;
-		}
-		super.update(elapsed);
+            changeSelection(-1);
+        if (controls.DOWN_P)
+            changeSelection(1);
+        if (controls.ACCEPT) {
+            var selected = options[curSelected];
+            openSelectedOption(selected);
+            if (selected != 'Exit') super.update(elapsed);
+            return;
+        }
+        if (controls.BACK) {
+            system.MenuRouter.open(this);
+            return;
+        }
+        super.update(elapsed);
     }
 
-	function openSelectedOption(label:String) {
-		Logger.info("Options action: " + label);
-		switch(label) {
-			case 'Preferences':
+    function openSelectedOption(label:String) {
+        if (subState != null) return;
+        Logger.info("Options action: " + label);
+        switch(label) {
+            case 'Preferences':
+                destroySubStates = true;
                 openSubState(new PreferencesSubstate());
-			case 'Controls':
-				openSubState(new substates.KeyBindMenu());
-			case 'Exit':
-				system.MenuRouter.open(this);
-		}
-	}
+            case 'Controls':
+                if (controlsMenu == null) controlsMenu = new KeyBindMenu();
+                controlsMenu.prepareOpen();
+                // Flixel's closeSubState keeps this instance alive. Leave the
+                // flag false until opening a different panel or destroying us.
+                destroySubStates = false;
+                openSubState(controlsMenu);
+            case 'Exit':
+                system.MenuRouter.open(this);
+        }
+    }
+
+    override public function destroy():Void {
+        var cached = controlsMenu;
+        controlsMenu = null;
+        destroySubStates = true;
+        // Flixel owns the currently open substate; we own the closed cache.
+        if (cached != null && subState != cached) cached.destroy();
+        super.destroy();
+    }
 
 	function changeSelection(change:Int = 0) {
 		curSelected += change;

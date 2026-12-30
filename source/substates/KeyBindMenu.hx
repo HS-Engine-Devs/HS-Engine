@@ -35,6 +35,8 @@ class KeyBindMenu extends FlxSubState
     var inputReady:Bool = false;
     var captureReady:Bool = false;
     var leaving:Bool = false;
+    var uiBuilt:Bool = false;
+    var openCount:Int = 0;
     var resetKey:String = "R";
 
     var atlas:FlxAtlasFrames;
@@ -56,23 +58,61 @@ class KeyBindMenu extends FlxSubState
     override function create():Void
     {
         super.create();
-        persistentUpdate = true;
+        // This is a modal menu. No parent input while Controls is active.
+        persistentUpdate = false;
+        if (uiBuilt) return;
 
+        readSession();
+        Logger.debug("Controls menu: building preview UI");
+        buildUI();
+        uiBuilt = true;
+        finishOpening();
+    }
+
+    /** OptionsState retains this panel until it exits. Flixel only calls
+        create() the first time a retained substate opens. Reset transient
+        input state and re-read saved values every time, not the graphics. */
+    public function prepareOpen():Void
+    {
+        if (!uiBuilt) return;
+        readSession();
+        finishOpening();
+    }
+
+    function readSession():Void
+    {
+        selected = 0;
+        waitingForKey = false;
+        inputReady = false;
+        captureReady = false;
+        leaving = false;
+        notice = 0;
+        resetKey = "R";
         if (Config.keyBinds != null && Config.keyBinds.length > 4)
             resetKey = Config.keyBinds[4];
 
-        // Keep the save fields already consumed by Controls.loadKeyBinds().
         var save = FlxG.save.data;
         originalKeys = [readSavedKey(save.leftBind), readSavedKey(save.downBind),
             readSavedKey(save.upBind), readSavedKey(save.rightBind)];
         keys = KeyBindRules.normalize(originalKeys, isKnownKey, resetKey);
+    }
 
-        buildUI();
+    function finishOpening():Void
+    {
+        for (card in cards) {
+            card.pressed = false;
+            card.pulse = 0;
+            if (card.arrow.visible) {
+                card.arrow.animation.play(card.idle, true);
+                alignArrow(card);
+            }
+        }
         refreshCards();
         highlight.x = highlightTarget;
         if (hasChanges()) showNotice("Invalid or conflicting saved bindings were repaired. BACKSPACE to save.", WAITING, 4);
         if (menuSkin == null) showNotice("Noteskin PNG/XML missing or invalid.", ERROR, 5);
-        Logger.info("Controls menu opened: " + keys.join("-"));
+        openCount++;
+        Logger.info("Controls menu ready (#" + openCount + "): " + keys.join("-"));
     }
 
     function readSavedKey(value:Dynamic):String
@@ -105,9 +145,12 @@ class KeyBindMenu extends FlxSubState
         return text;
     }
 
-    function alphabet(value:String, width:Float, height:Float, bold:Bool):OptionValueAlphabet
+    function alphabet(value:String, width:Float, height:Float, bold:Bool, reserve:Int = 0):OptionValueAlphabet
     {
-        var label = new OptionValueAlphabet(atlas, bold ? boldGlyphs : regularGlyphs, value, 16, width, height);
+        // Static headings only need their visible letters; editable keys get
+        // a small pool that OptionValueAlphabet can grow if necessary.
+        var slots = Std.int(Math.max(1, Math.max(value.length, reserve)));
+        var label = new OptionValueAlphabet(atlas, bold ? boldGlyphs : regularGlyphs, value, slots, width, height);
         label.scrollFactor.set();
         add(label);
         return label;
@@ -171,7 +214,7 @@ class KeyBindMenu extends FlxSubState
             } else arrow.visible = false;
             fixed(arrow);
 
-            var value = alphabet("", cardWidth - 48, 44, false);
+            var value = alphabet("", cardWidth - 48, 44, false, 8);
             var card:BindCard = {
                 x: x, centerX: cx, centerY: cardTop + cardHeight * 0.43,
                 panel: panel, cap: cap, direction: direction, value: value,
@@ -322,7 +365,7 @@ class KeyBindMenu extends FlxSubState
             Logger.info("Key bindings saved: " + keys.join("-"));
         }
         leaving = true;
-        // FlxG.sound.play(Paths.sound('cancelMenu'));
+        Logger.debug("Controls menu: returning to Options");
         close();
     }
 
@@ -353,8 +396,8 @@ class KeyBindMenu extends FlxSubState
 
     override function update(elapsed:Float):Void
     {
+        if (leaving || !uiBuilt) return;
         super.update(elapsed);
-        if (leaving) return;
 
         if (notice > 0) {
             notice = Math.max(0, notice - elapsed);
@@ -366,7 +409,9 @@ class KeyBindMenu extends FlxSubState
         var pressed = FlxG.keys.justPressed;
         if (!inputReady) {
             // Ignore the key that opened Controls, or was just captured.
-            if (!FlxG.keys.pressed.ANY) inputReady = true;
+            if (!FlxG.keys.anyPressed([FlxKey.ENTER, FlxKey.SPACE, FlxKey.Z,
+                FlxKey.BACKSPACE, FlxKey.ESCAPE, FlxKey.LEFT, FlxKey.DOWN,
+                FlxKey.UP, FlxKey.RIGHT])) inputReady = true;
             return;
         }
 
