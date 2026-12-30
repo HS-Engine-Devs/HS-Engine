@@ -21,6 +21,12 @@ class TempoAutomationSubState extends FlxSubState {
     var playhead:Float;
     var result:Array<TempoPoint>->Void;
     var selected:TempoPoint;
+    var segmentStart:TempoPoint;
+    var tensionDragging:Int = 0; // 1: slider, 2: graph handle
+    var handleGrabOffset:Float = 0;
+    var lastHandleMouseY:Float = 0;
+    var timeText:String = "";
+    var bpmText:String = "";
     var enabled:Bool;
     var dragging:Bool = false;
     var dragX:Float;
@@ -34,7 +40,16 @@ class TempoAutomationSubState extends FlxSubState {
     var graph:FlxSprite;
     var timeInput:FlxUIInputText;
     var bpmInput:FlxUIInputText;
-    var curveButton:FlxButton;
+    var curveButtons:Array<FlxButton> = [];
+    var curveModes:Array<String> = ["linear","hold","curve","smooth"];
+    var curveNames:Array<String> = ["Linear","Hold","Custom","Smooth"];
+    var intervalLabel:FlxText;
+    var tensionLabel:FlxText;
+    var sliderTrack:FlxSprite;
+    var sliderKnob:FlxSprite;
+    var sliderX:Int;
+    var sliderY:Int;
+    var sliderW:Int;
     var modeButton:FlxButton;
     var detail:FlxText;
     var rangeLabel:FlxText;
@@ -64,14 +79,14 @@ class TempoAutomationSubState extends FlxSubState {
             topBpm = Math.max(topBpm,Math.ceil(p.bpm/50)*50);
         }
         topBpm = Math.min(TempoMap.MAX_BPM,topBpm);
-        selected = points[0];
+        selectPoint(points[0]);
     }
 
     override public function create():Void {
         super.create();
         suspendSoundHotkeys();
         var w = Std.int(Math.min(1060,FlxG.width-40));
-        var h = Std.int(Math.min(590,FlxG.height-40));
+        var h = Std.int(Math.min(632,FlxG.height-40));
         var x = Std.int((FlxG.width-w)/2);
         var y = Std.int((FlxG.height-h)/2);
         add(Theme.box(0,0,FlxG.width,FlxG.height,0xCC0B111B,0));
@@ -82,11 +97,11 @@ class TempoAutomationSubState extends FlxSubState {
             redraw();
         });
         add(modeButton);
-        add(Theme.caption(x+20,y+44,w-40,"Click to add | Drag to move | Right click to delete | Wheel to zoom"));
+        add(Theme.caption(x+20,y+44,w-40,"Click empty space to add | Click curve to select | Shift+click to insert | Right click to delete"));
         gx = x+76;
         gy = y+84;
         gw = w-100;
-        gh = h-285;
+        gh = h-314;
         add(Theme.caption(x+12,gy-20,57,"BPM"));
         graph = Theme.box(gx,gy,gw,gh,Theme.BG);
         add(graph);
@@ -109,7 +124,7 @@ class TempoAutomationSubState extends FlxSubState {
         add(Theme.button(gx+340,yControls,60,28,">>",function() pan(0.75)));
         rangeLabel = Theme.caption(gx+410,yControls+5,gw-410,"");
         add(rangeLabel);
-        var row = y+h-115;
+        var row = y+h-148;
         add(Theme.caption(x+20,row-17,140,"TIME (SECONDS)"));
         add(Theme.caption(x+162,row-17,105,"BPM"));
         timeInput = Theme.input(x+20,row,128,"");
@@ -117,18 +132,33 @@ class TempoAutomationSubState extends FlxSubState {
         add(timeInput);
         add(bpmInput);
         add(Theme.button(x+272,row-2,110,30,"Set point",setPoint));
-        curveButton = Theme.button(x+394,row-2,160,30,"",function() {
-            if (selected == null) return;
-            selected.curve = selected.curve == "hold" ? "linear" : "hold";
-            enabled = true;
-            redraw();
-        });
-        add(curveButton);
-        add(Theme.button(x+566,row-2,94,30,"Delete",function() deletePoint(selected),"danger"));
-        detail = Theme.caption(x+20,y+h-74,w-280,"");
+        add(Theme.button(x+394,row-2,94,30,"Delete point",function() deletePoint(selected),"danger",12));
+        add(Theme.caption(x+504,row+3,w-524,"Wheel: zoom time  |  Drag diamond: tension"));
+
+        var curveRow = y+h-89;
+        intervalLabel = Theme.caption(x+20,curveRow-18,365,"");
+        add(intervalLabel);
+        for (i in 0...curveModes.length) {
+            var mode = curveModes[i];
+            var button = Theme.button(x+20+i*91,curveRow,83,29,curveNames[i],function() setCurve(mode));
+            curveButtons.push(button);
+            add(button);
+        }
+
+        sliderX = x+398;
+        sliderY = curveRow+12;
+        sliderW = w-430;
+        tensionLabel = Theme.caption(sliderX,curveRow-18,sliderW,"");
+        add(tensionLabel);
+        sliderTrack = Theme.box(sliderX,sliderY,sliderW,6,Theme.BG,Theme.BORDER);
+        add(sliderTrack);
+        add(Theme.box(sliderX+Std.int((sliderW-1)/2),sliderY-4,1,14,Theme.MUTED,0));
+        sliderKnob = Theme.box(sliderX,sliderY-6,9,18,Theme.ACCENT,0);
+        add(sliderKnob);
+        detail = Theme.caption(x+20,y+h-49,w-280,"");
         add(detail);
-        add(Theme.button(x+w-244,y+h-52,106,36,"Cancel",function() finish(null)));
-        add(Theme.button(x+w-128,y+h-52,108,36,"Apply",function() finish(enabled ? TempoMap.clean(points,baseBpm) : []),"primary"));
+        add(Theme.button(x+w-244,y+h-50,106,36,"Cancel",function() finish(null)));
+        add(Theme.button(x+w-128,y+h-50,108,36,"Apply",applyAutomation,"primary"));
         // Chart camera follows the scrolled note grid. Modal UI is screen-space.
         for (member in members) {
             if (Std.isOfType(member,FlxSprite)) {
@@ -164,6 +194,59 @@ class TempoAutomationSubState extends FlxSubState {
         super.destroy();
     }
 
+    function segmentEnd():TempoPoint {
+        if (segmentStart == null) return null;
+        var index = points.indexOf(segmentStart);
+        return index >= 0 && index+1 < points.length ? points[index+1] : null;
+    }
+
+    function selectPoint(p:TempoPoint):Void {
+        selected = p;
+        var index = points.indexOf(p);
+        segmentStart = index > 0 ? points[index-1] : (index == 0 && points.length > 1 ? p : null);
+    }
+
+    function selectSegment(p:TempoPoint):Void {
+        segmentStart = p;
+        selected = segmentEnd();
+    }
+
+    function setCurve(mode:String):Void {
+        if (segmentEnd() == null) return;
+        // A newly chosen Custom curve gets a visible starting bend.
+        if (mode == "curve" && segmentStart.curve != "curve" && TempoMap.tensionOf(segmentStart) == 0)
+            segmentStart.tension = 0.5;
+        segmentStart.curve = mode;
+        enabled = true;
+        redraw();
+    }
+
+    function setTension(value:Float):Void {
+        if (segmentEnd() == null) return;
+        value = Math.round(TempoMap.clampTension(value)*100)/100;
+        if (segmentStart.curve == "curve" && TempoMap.tensionOf(segmentStart) == value) return;
+        segmentStart.curve = "curve";
+        segmentStart.tension = value;
+        enabled = true;
+        redraw();
+    }
+
+    function handleVisible():Bool {
+        var b = segmentEnd();
+        if (b == null || segmentStart.curve == "hold" || b.bpm == segmentStart.bpm) return false;
+        var mid = (b.time+segmentStart.time)*0.5;
+        return mid >= viewStart && mid <= viewStart+span()
+            && Math.abs(px(b.time)-px(segmentStart.time)) >= 30;
+    }
+
+    function handleX():Float {
+        return px((segmentStart.time+segmentEnd().time)*0.5);
+    }
+
+    function handleY():Float {
+        return py(TempoMap.segmentBpm(segmentStart,segmentEnd(),0.5));
+    }
+
     inline function span():Float return duration/zoom;
     inline function px(t:Float):Float return (t-viewStart)/span()*(gw-1);
     inline function py(b:Float):Float return (1-(b-TempoMap.MIN_BPM)/(topBpm-TempoMap.MIN_BPM))*(gh-1);
@@ -174,6 +257,13 @@ class TempoAutomationSubState extends FlxSubState {
         var result = Std.int(seconds/60)+":"+StringTools.lpad(Std.string(seconds%60),"0",2);
         if (span() < 30000) result += "."+StringTools.lpad(Std.string(Std.int(Math.max(0,t)%1000/10)),"0",2);
         return result;
+    }
+
+    function exactTimeLabel(t:Float):String {
+        var total = Std.int(Math.round(Math.max(0,t)));
+        var seconds = Std.int(total/1000);
+        return Std.int(seconds/60)+":"+StringTools.lpad(Std.string(seconds%60),"0",2)
+            +"."+StringTools.lpad(Std.string(total%1000),"0",3);
     }
 
     function redraw():Void {
@@ -194,29 +284,43 @@ class TempoAutomationSubState extends FlxSubState {
             yLabels[i].text = Std.string(Math.round(topBpm-(topBpm-TempoMap.MIN_BPM)*i/5));
         }
         for (i in 0...5) xLabels[i].text = timeLabel(viewStart+span()*i/4);
-        var map = TempoMap.create(points,baseBpm);
-        if (map != null) {
-            // Draw the exact piecewise tempo function with true vertical jumps.
-            for (i in 0...map.points.length) {
-                var a = map.points[i];
-                var b = i+1 < map.points.length ? map.points[i+1] : null;
-                var start = Math.max(a.time,viewStart);
-                var end = Math.min(b == null ? duration : b.time,viewStart+span());
-                if (end < start) continue;
-                var endBpm = a.curve == "hold" || b == null ? a.bpm
-                    : a.bpm+(b.bpm-a.bpm)*(end-a.time)/(b.time-a.time);
-                var startBpm = a.curve == "hold" || b == null ? a.bpm
-                    : a.bpm+(b.bpm-a.bpm)*(start-a.time)/(b.time-a.time);
-                g.lineStyle(3,enabled ? 0x59DEC9 : 0x98ACC2);
-                g.moveTo(px(start),py(startBpm));
-                g.lineTo(px(end),py(endBpm));
-                if (b != null && a.curve == "hold" && b.time == end) g.lineTo(px(end),py(b.bpm));
+        for (i in 0...points.length) {
+            var a = points[i];
+            var b = i+1 < points.length ? points[i+1] : null;
+            var start = Math.max(a.time,viewStart);
+            var end = Math.min(b == null ? duration : b.time,viewStart+span());
+            if (end < start) continue;
+
+            var highlighted = b != null && a == segmentStart;
+            g.lineStyle(highlighted ? 4 : 2.5,highlighted ? 0xE6B873 : (enabled ? 0x59DEC9 : 0x98ACC2));
+            if (b == null || a.curve == "hold") {
+                g.moveTo(px(start),py(a.bpm));
+                g.lineTo(px(end),py(a.bpm));
+                if (b != null && b.time == end)
+                    g.lineTo(px(end),py(b.bpm));
+            } else {
+                var length = b.time-a.time;
+                var samples = Std.int(Math.max(1,Math.min(256,Math.ceil(Math.abs(px(end)-px(start))/4))));
+                for (j in 0...(samples+1)) {
+                    var t = start+(end-start)*j/samples;
+                    var bpm = TempoMap.segmentBpm(a,b,(t-a.time)/length);
+                    if (j == 0) g.moveTo(px(t),py(bpm)); else g.lineTo(px(t),py(bpm));
+                }
             }
         }
         if (playhead >= viewStart && playhead <= viewStart+span()) {
             g.lineStyle(1,0xE6B873,0.85);
             g.moveTo(px(playhead),0);
             g.lineTo(px(playhead),gh-1);
+        }
+        if (handleVisible()) {
+            var hx = handleX();
+            var hy = handleY();
+            g.lineStyle(2,0xE6B873);
+            g.beginFill(0x131D2B);
+            g.moveTo(hx,hy-7); g.lineTo(hx+7,hy);
+            g.lineTo(hx,hy+7); g.lineTo(hx-7,hy); g.lineTo(hx,hy-7);
+            g.endFill();
         }
         for (p in points) if (p.time >= viewStart && p.time <= viewStart+span()) {
             g.lineStyle(2,p == selected ? 0xFFFFFF : 0x59DEC9);
@@ -227,42 +331,81 @@ class TempoAutomationSubState extends FlxSubState {
         bitmap.draw(drawing);
         graph.dirty = true;
         modeButton.label.text = enabled ? "Automation: ON" : "Automation: OFF";
-        curveButton.label.text = selected == null ? "No point" : selected.curve == "hold" ? "Curve: Hold" : "Curve: Linear";
+        var b = segmentEnd();
+        var hasSegment = b != null;
+        intervalLabel.text = hasSegment
+            ? "INTERVAL " + exactTimeLabel(segmentStart.time) + " -> " + exactTimeLabel(b.time)
+            : "INTERVAL (add a second point)";
+        for (i in 0...curveButtons.length) {
+            var activeMode = hasSegment && segmentStart.curve == curveModes[i];
+            curveButtons[i].label.text = (activeMode ? "> " : "") + curveNames[i];
+            curveButtons[i].active = hasSegment;
+        }
+        var tension = hasSegment ? TempoMap.tensionOf(segmentStart) : 0.0;
+        var custom = hasSegment && segmentStart.curve == "curve";
+        sliderKnob.x = sliderX+(sliderW-1)*(tension+1)*0.5-sliderKnob.width/2;
+        sliderKnob.alpha = custom ? 1 : 0.45;
+        var percent = Math.round(tension*100);
+        tensionLabel.text = custom
+            ? "TENSION " + (percent > 0 ? "+" : "") + percent + "%  (- late / + early)"
+            : (hasSegment ? "TENSION (drag to use Custom)" : "TENSION (select interval first)");
         rangeLabel.text = Std.string(Math.round(zoom*100))+"%  /  "+points.length+" points";
-        detail.text = !enabled ? "OFF: Apply restores normal section BPM." : "ON: curve overrides section BPM and BPM change events. Audio stays unchanged.";
+        detail.text = !enabled ? "OFF: Apply restores section BPM."
+            : "Highlighted interval: changes apply from its left point to its right point. Audio stays unchanged.";
     }
 
     function updateFields():Void {
         if (selected == null) return;
-        timeInput.text = Std.string(Math.round(selected.time)/1000);
-        bpmInput.text = Std.string(Math.round(selected.bpm*100)/100);
+        timeText = Std.string(Math.round(selected.time)/1000);
+        bpmText = Std.string(Math.round(selected.bpm*100)/100);
+        timeInput.text = timeText;
+        bpmInput.text = bpmText;
     }
 
     function sortPoints():Void points.sort(function(a,b) return a.time < b.time ? -1 : a.time > b.time ? 1 : 0);
 
+    function hasPendingPoint():Bool {
+        return selected != null && (timeInput.text != timeText || bpmInput.text != bpmText);
+    }
+
     function setPoint():Void {
-        if (selected == null) return;
-        var t = Std.parseFloat(timeInput.text)*1000;
-        var b = Std.parseFloat(bpmInput.text);
+        if (commitPointFields()) focusOff();
+    }
+
+    function commitPointFields():Bool {
+        if (selected == null || !hasPendingPoint()) return true;
+        // Preserve the exact old millisecond/float values when a field is unchanged.
+        var t = timeInput.text != timeText ? Std.parseFloat(timeInput.text)*1000 : selected.time;
+        var b = bpmInput.text != bpmText ? Std.parseFloat(bpmInput.text) : selected.bpm;
         timeInput.hasFocus = bpmInput.hasFocus = false;
         if (!Math.isFinite(t) || t < 0 || t > duration || !Math.isFinite(b) || b < TempoMap.MIN_BPM || b > TempoMap.MAX_BPM) {
             detail.text = "Invalid input: time must be inside the track, BPM 1-999.";
-            return;
+            return false;
         }
-        selected.time = selected == points[0] ? 0 : clip(t,1,duration);
+        var oldTime = selected.time;
+        selected.time = selected == points[0] ? 0 : (timeInput.text == timeText ? selected.time : clip(t,0.001,duration));
         selected.bpm = b;
         topBpm = Math.min(TempoMap.MAX_BPM,Math.max(topBpm,Math.ceil(b/50)*50));
         for (p in points.copy()) if (p != selected && p.time == selected.time) points.remove(p);
         sortPoints();
+        if (oldTime != selected.time || segmentEnd() == null) selectPoint(selected);
         enabled = true;
         updateFields();
         redraw();
+        return true;
+    }
+
+    function applyAutomation():Void {
+        if (enabled && !commitPointFields()) return;
+        finish(enabled ? TempoMap.clean(points,baseBpm) : []);
     }
 
     function deletePoint(p:TempoPoint):Void {
         if (p == null || p == points[0]) return;
+        var index = points.indexOf(p);
+        if (index < 0) return;
         points.remove(p);
-        selected = points[0];
+        selectPoint(points[Std.int(Math.min(index,points.length-1))]);
         enabled = true;
         updateFields();
         redraw();
@@ -292,6 +435,26 @@ class TempoAutomationSubState extends FlxSubState {
         return hit;
     }
 
+    function nearestSegment(x:Float,y:Float):TempoPoint {
+        var time = viewStart+span()*x/(gw-1);
+        for (i in 0...(points.length-1)) {
+            var a = points[i];
+            var b = points[i+1];
+            if (a.curve == "hold" && Math.abs(px(b.time)-x) <= 7
+                && y >= Math.min(py(a.bpm),py(b.bpm))-4
+                && y <= Math.max(py(a.bpm),py(b.bpm))+4)
+                return a;
+            if (time < a.time || time > b.time) continue;
+            var bpm = TempoMap.segmentBpm(a,b,(time-a.time)/(b.time-a.time));
+            if (Math.abs(py(bpm)-y) <= 8) return a;
+        }
+        return null;
+    }
+
+    function focusOff():Void {
+        timeInput.hasFocus = bpmInput.hasFocus = false;
+    }
+
     override public function update(elapsed:Float):Void {
         if (finished) return;
         if (!FlxG.keys.pressed.ESCAPE) keysReady = true;
@@ -303,25 +466,71 @@ class TempoAutomationSubState extends FlxSubState {
         mouse.put();
         var inside = x >= 0 && x < gw && y >= 0 && y < gh;
         if (inside && FlxG.mouse.wheel != 0) setZoom(zoom*Math.pow(1.5,FlxG.mouse.wheel),x/(gw-1));
-        if (inside && FlxG.mouse.justPressedRight) deletePoint(nearest(x,y));
-        if (inside && FlxG.mouse.justPressed) {
-            timeInput.hasFocus = bpmInput.hasFocus = false;
-            var hit = nearest(x,y);
-            if (hit != null) selected = hit;
-            else {
-                var t = clip(Math.round(viewStart+span()*x/(gw-1)),1,duration);
-                selected = {time:t,bpm:Math.round(topBpm-(topBpm-TempoMap.MIN_BPM)*y/(gh-1)),curve:"linear"};
-                for (p in points.copy()) if (p.time == t) points.remove(p);
-                points.push(selected);
-                sortPoints();
-                enabled = true;
-            }
-            dragging = true;
-            dragX = x;
-            dragY = y;
-            updateFields();
-            redraw();
+        if (inside && FlxG.mouse.justPressedRight) {
+            deletePoint(nearest(x,y));
         }
+        var sliderHit = x+gx >= sliderX-6 && x+gx <= sliderX+sliderW+6
+            && y+gy >= sliderY-10 && y+gy <= sliderY+16;
+        if (FlxG.mouse.justPressed && (inside || sliderHit)) {
+            if (commitPointFields()) {
+                focusOff();
+                if (sliderHit && segmentEnd() != null) {
+                    tensionDragging = 1;
+                } else if (inside) {
+                    var hit = nearest(x,y);
+                    var handleHit = handleVisible() && Math.abs(handleX()-x) <= 9 && Math.abs(handleY()-y) <= 9;
+                    if (hit != null) {
+                        selectPoint(hit);
+                        dragging = true;
+                        dragX = x;
+                        dragY = y;
+                        updateFields();
+                        redraw();
+                    } else if (handleHit && !FlxG.keys.pressed.SHIFT) {
+                        tensionDragging = 2;
+                        handleGrabOffset = y-handleY();
+                        lastHandleMouseY = y;
+                    } else {
+                        var interval = FlxG.keys.pressed.SHIFT ? null : nearestSegment(x,y);
+                        if (interval != null) {
+                            selectSegment(interval);
+                            updateFields();
+                            redraw();
+                        } else {
+                            var t = clip(Math.round(viewStart+span()*x/(gw-1)),1,duration);
+                            var newPoint:TempoPoint = {time:t,
+                                bpm:Math.round(topBpm-(topBpm-TempoMap.MIN_BPM)*y/(gh-1)),curve:"linear",tension:0};
+                            for (p in points.copy()) if (p.time == t) points.remove(p);
+                            points.push(newPoint);
+                            sortPoints();
+                            selectPoint(newPoint);
+                            enabled = true;
+                            dragging = true;
+                            dragX = x;
+                            dragY = y;
+                            updateFields();
+                            redraw();
+                        }
+                    }
+                }
+            }
+        }
+
+        if (FlxG.mouse.pressed && tensionDragging != 0) {
+            var end = segmentEnd();
+            if (end != null) {
+                if (tensionDragging == 1) {
+                    setTension(2*(x+gx-sliderX)/(sliderW-1)-1);
+                } else if (!FlxG.mouse.justPressed && y != lastHandleMouseY && end.bpm != segmentStart.bpm) {
+                    lastHandleMouseY = y;
+                    // The quartic custom family has midpoint range 1/16..15/16.
+                    var bpm = topBpm-(topBpm-TempoMap.MIN_BPM)*(y-handleGrabOffset)/(gh-1);
+                    var normalized = (bpm-segmentStart.bpm)/(end.bpm-segmentStart.bpm);
+                    setTension((normalized-0.5)/0.4375);
+                }
+            }
+        } else if (!FlxG.mouse.pressed) tensionDragging = 0;
+
         if (dragging && FlxG.mouse.pressed && !FlxG.mouse.justPressed && (x != dragX || y != dragY)) {
             dragX = x; dragY = y;
             var t = selected == points[0] ? 0 : clip(Math.round(viewStart+span()*x/(gw-1)),1,duration);
@@ -331,6 +540,7 @@ class TempoAutomationSubState extends FlxSubState {
                 selected.bpm = b;
                 for (p in points.copy()) if (p != selected && p.time == t) points.remove(p);
                 sortPoints();
+                selectPoint(selected);
                 enabled = true;
                 updateFields();
                 redraw();
