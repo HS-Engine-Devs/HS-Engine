@@ -11,6 +11,8 @@ import game.ModifierStrum;
 import game.SustainMath;
 import game.SingAnimationTiming;
 import game.CameraMotion;
+import game.CameraCinematics;
+import game.CameraCinematicOverlay;
 import game.GhostTapInput;
 import game.NoteBehaviorRegistry;
 import game.NativeNoteActions;
@@ -304,7 +306,11 @@ class PlayState extends MusicBeatState
     public var cameraZoomSpeed:Float = 1;
     public var cameraFocusMode(default, null):String = "auto";
 
+    var cinematicCamera:CameraCinematics = new CameraCinematics();
+    var cinematicOverlay:CameraCinematicOverlay = new CameraCinematicOverlay();
+
     var cameraFocusedCharacter:Character;
+    var cameraCenterReady:Bool = false;
     var cameraAnchorX:Float = 0;
     var cameraAnchorY:Float = 0;
     var cameraSnapshotReady:Bool = false;
@@ -2106,6 +2112,7 @@ class PlayState extends MusicBeatState
     }
 
     function requestVideo(name:String, continuation:Void->Void, ?library:String):Bool {
+        cinematicOverlay.remove();
         if (!storyCutscenesEnabled() || videoSession != null) return false;
         videoSession = new CutsceneSession(name, continuation);
         videoLibrary = library;
@@ -3273,6 +3280,9 @@ class PlayState extends MusicBeatState
 
 	override public function update(elapsed:Float)
 	{
+        // Compose after ordinary camera logic; never feed the previous visual
+        // overlay back into HScript, character tracking or beat zoom decay.
+        cinematicOverlay.remove();
         missPressThisFrame = false;
 		// SONG already refers to the next story chart during its outgoing fade.
 		if (leavingForSong) {
@@ -3300,6 +3310,7 @@ class PlayState extends MusicBeatState
                     startRestoredChartSong();
                 }
                 syncHealthHud(true);
+                if (chartSeekRestoreReady) applyCameraCinematics();
             } catch (error:Dynamic) {
                 Logger.log("Error: chart seek restoration: " + error);
                 returnToChartEditor();
@@ -3311,7 +3322,12 @@ class PlayState extends MusicBeatState
         if (chartSeekAudioPending) {
             syncHealthHud(true);
             try {
-                if (!waitForChartSeekAudio(elapsed)) return;
+                if (!waitForChartSeekAudio(elapsed)) {
+                    // The audio backend may briefly report zero; keep the restored
+                    // shot visible at the target, not at the beginning of the song.
+                    if (chartSeekAudioPending) applyCameraCinematics();
+                    return;
+                }
             } catch (error:Dynamic) {
                 Logger.log("Error: chart seek audio: " + error);
                 returnToChartEditor();
@@ -3441,7 +3457,10 @@ class PlayState extends MusicBeatState
 			#end
 		}
 
-        if (startedInChartEditor && paused) return;
+        if (startedInChartEditor && paused) {
+            applyCameraCinematics();
+            return;
+        }
 		if (FlxG.keys.justPressed.SEVEN)
 		{
             if (chartTestMode) { returnToChartEditor(); return; }
@@ -3903,13 +3922,28 @@ class PlayState extends MusicBeatState
 		#if sys
 		callOnScripts("updatePost", [elapsed]);
 		#end
+        applyCameraCinematics();
 	}
+
+    function applyCameraCinematics():Void {
+        if (!cinematicCamera.used || startingSong || inCutscene || runVideo || endingSong || health <= 0) return;
+        // No camera layer is touched by charts without the new events.
+        cinematicOverlay.apply(cinematicCamera.sample(Conductor.songPosition),camFollowPos,camGame,camHUD);
+    }
 
 	function performEvent(event:ChartEvent, restoring:Bool = false, notifyScripts:Bool = true) {
         if (event == null || event.event == null) return;
         var kind = game.NoteSkin.isChangeEvent(event.event) ? "change noteskin" : StringTools.trim(event.event).toLowerCase();
         if (restoring && (kind == "screen shake" || kind == "flash")) {
             rememberSeekCameraEffect(event);
+        } else if (CameraCinematics.handles(kind)) {
+            var time = Math.max(0,event.strumtime);
+            // Beat durations follow the existing EventDuration convention.
+            // With tempo automation, sample the BPM at the cue timestamp.
+            var beatMs = Conductor.crochet;
+            if (Conductor.tempoMap != null) beatMs = 60000.0 / Conductor.tempoMap.bpmAt(time);
+            if (!cinematicCamera.event(kind,event.variable1,event.variable2,time,beatMs))
+                Logger.warn("Invalid camera event: " + kind + " / " + event.variable1 + " / " + event.variable2);
         } else {
             switch (kind) {
             case "set modifier", "tween modifier":
@@ -4060,8 +4094,12 @@ class PlayState extends MusicBeatState
     public function setCameraFocus(target:String):Void {
         if (target == null) return;
         var mode = StringTools.trim(target).toLowerCase();
-        if (mode != "auto" && mode != "bf" && mode != "dad" && mode != "gf") return;
-        if (mode != cameraFocusMode || isCameraOnForcedPos) cameraFocusedCharacter = null;
+        if (mode == "both") mode = "center";
+        if (mode != "auto" && mode != "bf" && mode != "dad" && mode != "gf" && mode != "center") return;
+        if (mode != cameraFocusMode || isCameraOnForcedPos) {
+            cameraFocusedCharacter = null;
+            cameraCenterReady = false;
+        }
         cameraFocusMode = mode;
         isCameraOnForcedPos = false;
         cameraManualPosition = false;
@@ -4072,6 +4110,7 @@ class PlayState extends MusicBeatState
         if (camFollow == null || camFollowPos == null || !Math.isFinite(x) || !Math.isFinite(y)) return;
         isCameraOnForcedPos = true;
         cameraFocusedCharacter = null;
+        cameraCenterReady = false;
         cameraManualPosition = false;
         camFollow.set(x, y);
         if (snap) camFollowPos.setPosition(x, y);
@@ -4083,8 +4122,22 @@ class PlayState extends MusicBeatState
     function updateCameraAnchor():Void {
         if (inCutscene || isCameraOnForcedPos) {
             cameraFocusedCharacter = null;
+            cameraCenterReady = false;
             return;
         }
+        if (cameraFocusMode == "center" && boyfriend != null && dad != null) {
+            // Frame both performers without firing a fake bfTurn / dadTurn.
+            var middleX = (boyfriend.x + boyfriend.width*0.5 + dad.x + dad.width*0.5)*0.5;
+            var middleY = (boyfriend.y + boyfriend.height*0.5 + dad.y + dad.height*0.5)*0.5 - 80;
+            if (!cameraCenterReady) camFollow.set(middleX,middleY);
+            else camFollow.set(camFollow.x+middleX-cameraAnchorX,camFollow.y+middleY-cameraAnchorY);
+            cameraAnchorX = middleX;
+            cameraAnchorY = middleY;
+            cameraCenterReady = true;
+            cameraFocusedCharacter = null;
+            return;
+        }
+        cameraCenterReady = false;
         var focus:Character = null;
         var isPlayerFocus:Bool = false;
         switch (cameraFocusMode) {
@@ -4163,6 +4216,7 @@ class PlayState extends MusicBeatState
         if (camFollow == null || camFollowPos == null) return;
         if (inCutscene) {
             cameraFocusedCharacter = null;
+            cameraCenterReady = false;
             rememberCameraPosition();
             return;
         }
@@ -4200,6 +4254,7 @@ class PlayState extends MusicBeatState
 	function endSong():Void
 	{
         if (isChartSeeking || endingSong || destroyingPlayState || runVideo) return;
+        cinematicOverlay.remove();
         endingSong = true;
         Logger.info("Song finished: " + SONG.song + " | score=" + songScore + " | misses=" + songMisses
             + (chartTestMode ? " | chart test" : ""));
@@ -5752,6 +5807,7 @@ class PlayState extends MusicBeatState
     }
 
     override function destroy():Void {
+        cinematicOverlay.remove();
         destroyingPlayState = true;
         if (videoSession != null) videoSession.cancel();
         videoSession = null;
