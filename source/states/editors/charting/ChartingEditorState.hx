@@ -207,10 +207,13 @@ class ChartingEditorState extends MusicBeatState
     var muteInst:Bool = false;
     static var hitsoundsEnabled:Bool = false;
     var hitsoundAsset:Sound;
+    var hitsoundTrack:ChartHitsoundTrack;
     var hitsoundClock:ChartHitsoundClock = new ChartHitsoundClock();
     var hitsoundChannels:Array<SoundChannel> = [];
     var hitsoundTransform:SoundTransform = new SoundTransform(0.55);
     var hitsoundPlaybackFailed:Bool = false;
+    var hitsoundStartTarget:Float = -1;
+    var hitsoundStartDeadline:Float = 0;
     var meterNumerator:Int = 4;
     var meterDenominator:Int = 4;
     var meterValue:FlxText;
@@ -998,6 +1001,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         FlxG.sound.music.pause();
         vocals.pause();
         Logger.success("Chart audio ready: " + daSong + " (" + Std.int(FlxG.sound.music.length) + " ms)");
+        refreshHitsoundTrack();
         clearGridChunks();
         FlxG.sound.music.onComplete = function() {
             if (loopSection && loopIndex < _song.notes.length) {
@@ -1011,19 +1015,35 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 
     function prepareHitsound():Bool {
         hitsoundPlaybackFailed = false;
-        if (hitsoundAsset != null) return true;
+        if (hitsoundAsset != null) {
+            refreshHitsoundTrack();
+            return true;
+        }
         try {
-            // Prefer the normal engine resolver. Explicit shared fallback also
-            // works when no current asset library has been selected yet.
+            // Use the provided shared asset even if an old preload copy exists.
             var path = Paths.sound("chartHitsound");
-            if (!openfl.utils.Assets.exists(path))
-                path = Paths.sound("chartHitsound", "shared");
+            var shared = Paths.sound("chartHitsound", "shared");
+            if (openfl.utils.Assets.exists(shared)) path = shared;
             hitsoundAsset = openfl.utils.Assets.getSound(path);
+            if (hitsoundAsset != null) {
+                hitsoundTrack = new ChartHitsoundTrack(path);
+                refreshHitsoundTrack();
+            }
         } catch (e:Dynamic) {
             Logger.warn("Chart editor: cannot load chartHitsound: " + e);
         }
         if (hitsoundAsset == null) showStatus("Hitsound asset missing (assets/shared/sounds/chartHitsound)");
         return hitsoundAsset != null;
+    }
+
+    function refreshHitsoundTrack():Void {
+        if (hitsoundTrack == null || !hitsoundTrack.available || FlxG.sound.music == null) return;
+        var times:Array<Float> = [];
+        for (note in renderNotes) {
+            if (times.length == 0 || times[times.length - 1] != note.time)
+                times.push(note.time);
+        }
+        hitsoundTrack.setNotes(times, FlxG.sound.music.length);
     }
 
     function stopHitsoundChannels():Void {
@@ -1035,7 +1055,10 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 
     function resetHitsoundClock(time:Float, playing:Bool, includeStart:Bool = false):Void {
         stopHitsoundChannels();
+        if (hitsoundTrack != null) hitsoundTrack.stop();
         hitsoundClock.reset(time, playing, includeStart);
+        hitsoundStartTarget = playing && time > 50 ? time : -1;
+        hitsoundStartDeadline = haxe.Timer.stamp() + 0.35;
     }
 
     function playHitsound():Void {
@@ -1058,29 +1081,53 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         }
     }
 
-    // One tick per scheduling window (chords do not create a burst). The
-    // independent lookahead frontier prevents duplicate early hits during
-    // ordinary playback or jitter in the reported audio position.
+    function hasHitsoundBetween(from:Float, to:Float):Bool {
+        if (to <= from) return false;
+        var lo = 0;
+        var hi = renderNotes.length;
+        while (lo < hi) {
+            var mid = (lo + hi) >> 1;
+            if (renderNotes[mid].time <= from) lo = mid + 1; else hi = mid;
+        }
+        return lo < renderNotes.length && renderNotes[lo].time <= to;
+    }
+
+    // Native playback uses a pre-mixed sample-accurate click track. The
+    // lightweight window scheduler is retained only while preparing a new
+    // track or on platforms/charts where native PCM is unavailable.
     function updateHitsounds(time:Float):Void {
         var music = FlxG.sound.music;
+        if (hitsoundsEnabled && hitsoundTrack != null) hitsoundTrack.pump();
         if (!hitsoundsEnabled || hitsoundAsset == null || music == null || !music.playing) {
             if (hitsoundClock.active) stopHitsoundChannels();
+            if (hitsoundTrack != null) hitsoundTrack.stop();
             hitsoundClock.reset(time, false);
             return;
+        }
+        if (hitsoundStartTarget >= 0) {
+            // Wait briefly for the backend to report the intended seek point.
+            // A temporary zero must not start a second audio track at the intro.
+            if (Math.abs(time - hitsoundStartTarget) > 50 && haxe.Timer.stamp() < hitsoundStartDeadline)
+                return;
+            hitsoundStartTarget = -1;
         }
         if ((FlxG.sound.muted || FlxG.sound.volume <= 0) && hitsoundChannels.length > 0) stopHitsoundChannels();
         var limit:Float = music.length;
         if (loopSection && timing != null && loopIndex >= 0 && loopIndex < timing.count)
             limit = Math.min(limit, timing.end(loopIndex) - 0.001);
-        if (!hitsoundClock.advance(time, true, limit)) return;
-        var lo = 0;
-        var hi = renderNotes.length;
-        while (lo < hi) {
-            var mid = (lo + hi) >> 1;
-            if (renderNotes[mid].time <= hitsoundClock.from) lo = mid + 1; else hi = mid;
+        // Avoid replaying an already-cued early fallback note when the mix
+        // becomes available during transport. Switch at the next tiny gap.
+        var earlyFallback = hitsoundChannels.length > 0
+            && hasHitsoundBetween(time - 0.001, hitsoundClock.to);
+        if (hitsoundTrack != null && hitsoundTrack.ready && !earlyFallback) {
+            if (hitsoundChannels.length > 0) stopHitsoundChannels();
+            if (hitsoundTrack.sync(time, limit)) {
+                hitsoundClock.reset(time, true);
+                return;
+            }
         }
-        if (lo < renderNotes.length && renderNotes[lo].time <= hitsoundClock.to)
-            playHitsound();
+        if (!hitsoundClock.advance(time, true, limit)) return;
+        if (hasHitsoundBetween(hitsoundClock.from, hitsoundClock.to)) playHitsound();
     }
 
     function togglePlayback(?force:Bool):Void {
@@ -1608,9 +1655,11 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     function updatePlayhead():Void {
         var time:Float = FlxG.sound.music.time;
         if (FlxG.sound.music.playing && loopSection && loopIndex < timing.count && time >= timing.end(loopIndex)) {
-            seek(timing.start(loopIndex), false);
+            var loopStart = timing.start(loopIndex);
+            seek(loopStart, false);
             time = FlxG.sound.music.time;
-            resetHitsoundClock(time, true, true);
+            resetHitsoundClock(loopStart, true, true);
+            updateHitsounds(time);
         }
         ensureSections(time);
         var section = timing.sectionAt(time);
@@ -2179,6 +2228,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
             }
         }
         renderNotes.sort(function(a,b) return Reflect.compare(a.time,b.time));
+        refreshHitsoundTrack();
         prefixEnd = [];
         var maxEnd:Float = -1;
         for (n in renderNotes) {
@@ -3211,6 +3261,10 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 	}
     override public function destroy():Void {
         stopHitsoundChannels();
+        if (hitsoundTrack != null) {
+            hitsoundTrack.destroy();
+            hitsoundTrack = null;
+        }
         hitsoundAsset = null;
         Conductor.clearTempoAutomation();
         if (_file != null) {

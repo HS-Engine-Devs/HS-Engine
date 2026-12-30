@@ -6,7 +6,7 @@ class ChartHitsoundClock
 {
     // Small compensation for the update/audio output delay. Set to 0 for
     // uncompensated, exact crossing detection.
-    public static inline var LEAD_MS:Float = 25.0;
+    public static inline var LEAD_MS:Float = 8.0;
     public static inline var MAX_JUMP_MS:Float = 250.0;
     public var from(default, null):Float = 0;
     public var to(default, null):Float = 0;
