@@ -7,6 +7,7 @@ import flixel.util.FlxColor;
 import flixel.group.FlxGroup.FlxTypedGroup;
 import system.OptionKeyRepeat;
 import system.OptionNumberMath;
+import system.FrameSync;
 import game.OptionValueAlphabet;
 
 using StringTools;
@@ -128,6 +129,9 @@ class PreferencesSubstate extends MusicBeatSubstate
 		#if !mobile
 		{ name: 'FPS', value: false, isUnselectable: true },
 		{ name: 'FPS Counter', value: false, isUnselectable: false },
+		#if (windows && cpp)
+		{ name: 'VSync', value: false, isUnselectable: false, type: OptionType.BOOL },
+		#end
 		{ name: 'FPS Cap', value: 60, isUnselectable: false, type: OptionType.INT, min: 30, max: 240, step: 1 },
 		#end
 		#if sys
@@ -394,8 +398,12 @@ class PreferencesSubstate extends MusicBeatSubstate
 				daText = "Automatically enable mods the first time they are detected.";
 			case 'FPS Counter':
 				daText = "Show the FPS counter on screen.";
+			case 'VSync':
+				daText = FrameSync.description();
 			case 'FPS Cap':
-				daText = "Frame limit. Hold LEFT / RIGHT to adjust faster.";
+				daText = FrameSync.active
+					? "Manual cap saved for when VSync is OFF."
+					: "Frame limit. Hold LEFT / RIGHT to adjust faster.";
 			case 'BotPlay':
 				daText = "Automatically plays for you.";
 			case 'MiddleScroll':
@@ -457,6 +465,11 @@ class PreferencesSubstate extends MusicBeatSubstate
 		if (!Config.setOptionValue(selectedName, nextValue, false, false)) return;
 		if (Config.isCustomOption(selectedName) && !pendingCustomNames.contains(selectedName))
 			pendingCustomNames.push(selectedName);
+		if (selectedName == 'VSync') {
+			// A boolean toggle needs only one render-thread request.
+			FrameSync.request();
+			updateDescriptionText();
+		}
 		if (selectedName == 'FPS Cap') {
 			pendingFrameRate = true;
 			frameRateDelay = 0.15;
@@ -516,6 +529,8 @@ class PreferencesSubstate extends MusicBeatSubstate
 			}
 		}
 
+		if (selectedOption.name == 'VSync' || selectedOption.name == 'FPS Cap')
+			updateDescriptionText();
 		if (nextAccept > 0) nextAccept--;
 		super.update(elapsed);
 		syncValuePositions();

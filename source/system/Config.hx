@@ -16,6 +16,7 @@ class Config {
 	public static var autoEnableNewMods:Bool = true;
 	public static var showFPS:Bool = true;
 	public static var fpsCap:Int = 60;
+	public static var vsync:Bool = false;
 	public static var keyBinds:Array<String> = ['A','S','W','D','R'];
 	public static var customOptions:Array<Option> = [];
 	public static var optionAliases:Map<String, String> = [
@@ -28,7 +29,8 @@ class Config {
 		"Camera Zooms" => "camZooms",
 		"Automatically Enable New Mods" => "autoEnableNewMods",
 		"FPS Counter" => "showFPS",
-		"FPS Cap" => "fpsCap"
+		"FPS Cap" => "fpsCap",
+		"VSync" => "vsync"
 	];
 
 	public static function getOptionValue(optionName:String):Dynamic {
@@ -77,8 +79,9 @@ class Config {
 			var fieldName:String = optionAliases.get(optionName);
 			if (Reflect.hasField(Config, fieldName)) {
 				Reflect.setField(Config, fieldName, value);
-				if (fieldName == 'fpsCap' && applyImmediately) {
-					applyFrameRate();
+				if (applyImmediately) {
+					if (fieldName == 'fpsCap') applyFrameRate();
+					else if (fieldName == 'vsync') FrameSync.request();
 				}
 				return true;
 			}
@@ -96,13 +99,16 @@ class Config {
 	}
 
 	public static function applyFrameRate():Void {
+		// Preserve the saved manual limit while native VSync is in control.
+		var target = FramePacing.target(fpsCap, FrameSync.active, FrameSync.refreshRate);
+		if (FlxG.updateFramerate == target && FlxG.drawFramerate == target) return;
 		// Avoid intermediate draw rates above the update rate when raising the cap.
-		if (fpsCap > FlxG.updateFramerate) {
-			FlxG.updateFramerate = fpsCap;
-			FlxG.drawFramerate = fpsCap;
+		if (target > FlxG.updateFramerate) {
+			FlxG.updateFramerate = target;
+			FlxG.drawFramerate = target;
 		} else {
-			FlxG.drawFramerate = fpsCap;
-			FlxG.updateFramerate = fpsCap;
+			FlxG.drawFramerate = target;
+			FlxG.updateFramerate = target;
 		}
 	}
 
@@ -262,6 +268,7 @@ class Config {
 		FlxG.save.data.autoEnableNewMods = autoEnableNewMods;
 		FlxG.save.data.showFPS = showFPS;
 		FlxG.save.data.fpsCap = fpsCap;
+		FlxG.save.data.vsync = vsync;
 		FlxG.save.flush();
     }
 
@@ -291,6 +298,9 @@ class Config {
 		if(FlxG.save.data.fpsCap != null) {
 			fpsCap = FlxG.save.data.fpsCap;
 		}
+		if (FlxG.save.data.vsync != null)
+			vsync = FlxG.save.data.vsync == true;
+		FrameSync.request();
 		applyFrameRate();
 		loadCustomOptions();
     }

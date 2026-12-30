@@ -118,5 +118,7 @@ class Main extends Sprite
         #if windows
 		Window.darkMode();
 		#end
+
+		system.FrameSync.install();
 	}
 }
