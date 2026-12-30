@@ -42,7 +42,7 @@ class PythonRuntime {
         if (explicit != null && explicit != "") {
             add(explicit);
             if (result.length == 0)
-                Logger.warn("[PYTHON] HS_PYTHON_EXECUTABLE does not point to a file: " + explicit);
+                Logger.python("WARN","HS_PYTHON_EXECUTABLE does not point to a file: " + explicit);
         }
         for (root in [Path.directory(Sys.programPath()), Sys.getCwd()]) {
             if (root == null || root == "") continue;
@@ -108,7 +108,7 @@ class PythonRuntime {
                 startProcess(path);
                 return true;
             } catch (e:Dynamic) {
-                Logger.warn("[PYTHON] Cannot start " + path + ": " + Std.string(e));
+                Logger.python("WARN","Cannot start " + path + ": " + Std.string(e));
                 shutdown();
             }
         }
@@ -151,7 +151,7 @@ class PythonRuntime {
         child.stdin.flush();
         var hello = exchange({op:"ping"}, 3.0);
         if (hello == null || hello.ok != true) throw "Python handshake failed";
-        Logger.info("Python scripting ready (CPython " + hello.version + ") | executable=" + path);
+        Logger.python("INFO","Python scripting ready (CPython " + hello.version + ") | executable=" + path);
     }
 
     static function exchange(request:Dynamic, timeout:Float):Dynamic {
@@ -175,7 +175,7 @@ class PythonRuntime {
 
     static function fail(message:String):Void {
         unavailable = true;
-        Logger.warn("[PYTHON] " + message + " | Python disabled for this session.");
+        Logger.python("WARN",message + " | Python disabled for this session.");
         shutdown();
     }
 

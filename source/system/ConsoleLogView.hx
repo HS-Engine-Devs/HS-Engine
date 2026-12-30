@@ -18,6 +18,7 @@ class ConsoleLogView {
     public static inline var TEXT:Int = 0xDCE5F0;
     public static inline var TIME:Int = 0x69D7DE;
     public static inline var SCRIPT_CATEGORY:Int = 0xF5A766;
+    public static inline var PYTHON_CATEGORY:Int = 0x5FAFFF;
     public static inline var SOURCE:Int = 0xD99CF2;
     public static inline var HOOK:Int = 0x83B4FF;
     public static inline var LINE:Int = 0x8B99AD;
@@ -34,7 +35,9 @@ class ConsoleLogView {
     }
 
     public static function matches(entry:LogEntry, filter:String, clearedThrough:Int):Bool {
-        return entry.id > clearedThrough && (filter == "ALL" || entry.level == filter);
+        if (entry.id <= clearedThrough) return false;
+        if (filter == "PYTHON") return Logger.sourceParts(entry.source).category == "PYTHON";
+        return filter == "ALL" || entry.level == filter;
     }
 
     public static function filtered(entries:Array<LogEntry>, filter:String, clearedThrough:Int):Array<LogEntry> {
@@ -50,7 +53,7 @@ class ConsoleLogView {
             {text:" ", color:TEXT}
         ];
         if (parts.category != "") {
-            pieces.push({text:"["+parts.category+"]",color:SCRIPT_CATEGORY});
+            pieces.push({text:"["+parts.category+"]",color:parts.category == "PYTHON" ? PYTHON_CATEGORY : SCRIPT_CATEGORY});
             pieces.push({text:" ",color:TEXT});
         }
         pieces.push({text:"[",color:TEXT});

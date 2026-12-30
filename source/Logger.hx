@@ -40,6 +40,7 @@ class Logger {
     public static var dateColorCode:String = "\x1b[36m";
     public static var classColorCode:String = "\x1b[35m";
     public static var scriptCategoryColorCode:String = "\x1b[38;5;208m";
+    public static var pythonCategoryColorCode:String = "\x1b[38;5;75m";
     public static var methodColorCode:String = "\x1b[34m";
     public static var lineNumberColorCode:String = "\x1b[90m";
     public static var levelColorCode:String = "\x1b[32m";
@@ -187,7 +188,7 @@ class Logger {
         }
     }
 
-    static function fromPos(level:String, message:Dynamic, pos:PosInfos):String {
+    static function fromPos(level:String, message:Dynamic, pos:PosInfos, category:String = ""):String {
         var source = "ENGINE";
         var method = "";
         var line = 0;
@@ -197,6 +198,7 @@ class Logger {
             if (pos.methodName != null) method = pos.methodName;
             if (pos.lineNumber > 0) line = pos.lineNumber;
         }
+        if (category != "") source = category + " " + source;
         return write(level,message,source,method,line);
     }
 
@@ -212,6 +214,11 @@ class Logger {
     public static function warning(message:Dynamic,?pos:PosInfos):Void { fromPos("WARN",message,pos); }
     public static function error(message:Dynamic,?pos:PosInfos):Void { fromPos("ERROR",message,pos); }
     public static function fatal(message:Dynamic,?pos:PosInfos):Void { fromPos("FATAL",message,pos); }
+
+    /** Native Python runtime messages retain Haxe caller info, with a separate category. */
+    public static function python(level:String,message:Dynamic,?pos:PosInfos):Void {
+        fromPos(level,message,pos,"PYTHON");
+    }
 
     /** Returns the uncolored emitted line, or null if filtered/coalesced. */
     public static function write(level:String,value:Dynamic,source:String,hook:String = "",line:Int = 0):String {
@@ -257,9 +264,13 @@ class Logger {
         return emitted;
     }
 
-    /** Decode the existing script source convention without changing write() or LogEntry.
+    /** Decode script/runtime categories without changing write() or LogEntry.
         Split only the first space: mod directories and filenames may contain spaces. */
     public static function sourceParts(source:String):{category:String,location:String} {
+        if (source == "PYTHON" || (source != null && source.startsWith("PYTHON "))) {
+            var path = source.length > 7 ? source.substr(7) : "";
+            return {category:"PYTHON",location:path == "" ? "<python>" : path};
+        }
         if (source != null && source.startsWith("SCRIPT/")) {
             var separator = source.indexOf(" ");
             if (separator > 7) {
@@ -299,7 +310,7 @@ class Logger {
         var parts = sourceParts(entry.source);
         return dateColorCode + entry.timestamp + reset + " "
             + color(entry.level) + "[" + entry.level + "]" + reset + " "
-            + (parts.category == "" ? "" : scriptCategoryColorCode + "[" + parts.category + "]" + reset + " ")
+            + (parts.category == "" ? "" : (parts.category == "PYTHON" ? pythonCategoryColorCode : scriptCategoryColorCode) + "[" + parts.category + "]" + reset + " ")
             + "[" + classColorCode + parts.location + reset
             + (entry.hook == "" ? "" : "::" + methodColorCode + entry.hook + reset)
             + (entry.line <= 0 ? "" : ":" + lineNumberColorCode + entry.line + reset)

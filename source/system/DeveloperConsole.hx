@@ -45,7 +45,7 @@ class DeveloperConsole extends Sprite {
     var copyButton:ConsoleButton;
     var clearButton:ConsoleButton;
     var filterButtons:Array<ConsoleButton> = [];
-    var consoleLevels:Array<String> = ["ALL", "DEBUG", "INFO", "SUCCESS", "WARN", "ERROR", "FATAL"];
+    var consoleLevels:Array<String> = ["ALL", "DEBUG", "INFO", "SUCCESS", "WARN", "ERROR", "FATAL", "PYTHON"];
     var rowFields:Array<TextField> = [];
     var scrollbar:Sprite;
     var logRows:Array<ConsoleRow> = [];
@@ -163,7 +163,7 @@ class DeveloperConsole extends Sprite {
         g.beginFill(b.active ? 0x214B50 : hover ? 0x344656 : PANEL);
         g.drawRect(0,0,b.w,b.h);
         g.endFill();
-        b.label.textColor = b.active ? ACCENT : ConsoleLogView.TEXT;
+        b.label.textColor = b.label.text == "PYTHON" ? ConsoleLogView.PYTHON_CATEGORY : (b.active ? ACCENT : ConsoleLogView.TEXT);
     }
 
     function position(field:TextField,x:Float,y:Float,w:Float,h:Float):Void {
@@ -187,7 +187,7 @@ class DeveloperConsole extends Sprite {
         titleText.text = w < 480 ? "CONSOLE" : "ENGINE CONSOLE";
         placeButton(closeButton,w-margin-124,17,124,27);
         var gap = 5;
-        var filterColumns = w < 590 ? 4 : 7;
+        var filterColumns = w < 700 ? 4 : 8;
         var filterWidth = Math.floor((inner-gap*(filterColumns-1))/filterColumns);
         for (i in 0...filterButtons.length) {
             placeButton(filterButtons[i],margin+(i%filterColumns)*(filterWidth+gap),
