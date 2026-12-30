@@ -302,6 +302,8 @@ class PythonScript {
             Reflect.setField(result,"isChartSeeking",game.isChartSeeking);
             Reflect.setField(result,"defaultCamZoom",finite(game.defaultCamZoom));
             Reflect.setField(result,"health",finite(game.health));
+            var modifierSnapshot=game.modifierManager.snapshot(time);
+            for (key in Reflect.fields(modifierSnapshot)) Reflect.setField(result,key,Reflect.field(modifierSnapshot,key));
             for (side in ["player","opponent"]) for (i in 0...4) {
                 var strum = lane(side,i);
                 if (strum == null) continue;
@@ -421,6 +423,19 @@ class PythonScript {
                     tweenLaneValue(prefix+"scale.x",strum.scale,"x",origin.scaleX*Math.max(0.05,Math.min(5,number(cmd[3]))),duration,ease);
                     tweenLaneValue(prefix+"scale.y",strum.scale,"y",origin.scaleY*Math.max(0.05,Math.min(5,number(cmd[4]))),duration,ease);
                 }
+            case "nativeModifier", "nativeModifierTween":
+                if (game==null) return;
+                var name=Std.string(cmd[1]);
+                var side=Std.string(cmd[3]);
+                var index=Std.int(number(cmd[4]));
+                var value=number(cmd[2]);
+                var duration=op=="nativeModifierTween"?number(cmd[5]):0;
+                var ease=op=="nativeModifierTween"?Std.string(cmd[6]):"linear";
+                if (!game.modifierManager.tween(name,value,duration,ease,side,index,Conductor.songPosition,id))
+                    throw "Invalid modifier: "+name;
+            case "nativeModifierClear":
+                if (game!=null && !game.modifierManager.clear(Std.string(cmd[1]),Std.int(number(cmd[2])),cmd[3]==null?null:Std.string(cmd[3])))
+                    throw "Invalid modifier reset";
             case "curve", "spin", "fade", "followAngle", "clearModifiers":
                 if (game == null) return;
                 var side:String = cmd[1];
@@ -539,6 +554,7 @@ class PythonScript {
         wavesActive = waves.iterator().hasNext();
         for (key in [for (key in modifiers.keys()) if (modifiers.get(key).ownerId == id) key]) modifiers.remove(key);
         modifiersActive = modifiers.iterator().hasNext();
+        if (game!=null) game.modifierManager.clearOwner(id);
         hooks.clear();
         vars.clear();
         owner = null;

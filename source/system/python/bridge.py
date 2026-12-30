@@ -211,9 +211,80 @@ def clear_note_modifiers(lane=None, side="both"):
     for group, i in _lanes(lane, side):
         _command("clearModifiers", group, i)
 
+# Native game-side modifier rack. Python only sends value changes, not each note.
+_MODIFIER_NAMES = ("drunk", "tipsy", "tornado", "wave", "reverse", "split", "alternate", "cross",
+                   "flip", "invert", "boost", "brake", "stealth", "hidden", "sudden", "blink",
+                   "mini", "perspective", "bumpy", "beat", "spin", "confusion", "speed", "x", "y",
+                   "angle", "alpha", "scale")
+
+def modifier_names():
+    return list(_MODIFIER_NAMES)
+
+def _modifier_name(name):
+    name = str(name).strip().lower()
+    name = {"scrollspeed": "speed", "scroll speed": "speed", "rotation": "angle"}.get(name, name)
+    if name not in _MODIFIER_NAMES:
+        raise ValueError(f"Unknown modifier: {name}")
+    return name
+
+def _modifier_default(name):
+    return 1 if name in ("speed", "scale", "alpha") else 0
+
+def _modifier_value(name, value):
+    if name == "speed": return _numeric(value, 0.25, 4)
+    if name == "scale": return _numeric(value, 0.1, 3)
+    if name in ("x", "y"): return _numeric(value, -2000, 2000)
+    if name == "angle": return _numeric(value, -3600, 3600)
+    if name in ("drunk", "tipsy", "tornado", "wave", "bumpy", "beat", "spin", "confusion"):
+        return _numeric(value, -2, 2)
+    return _numeric(value, 0, 1)
+
+def _modifier_target(side, lane):
+    list(_lanes(lane, side))  # validate all before emitting anything
+    return -1 if lane is None else lane
+
+def set_modifier(name, value, side="player", lane=None):
+    name = _modifier_name(name)
+    value = _modifier_value(name, value)
+    _command("nativeModifier", name, value, side, _modifier_target(side, lane))
+    for group, i in _lanes(lane, side):
+        _ctx()["state"][f"modifier.{group}.{i}.{name}"] = value
+
+def tween_modifier(name, value, duration=0.5, ease="linear", side="player", lane=None):
+    """Tween by song time in seconds, not by frame rate or real time."""
+    name = _modifier_name(name)
+    value = _modifier_value(name, value)
+    duration = _numeric(duration, 0, 600)
+    if duration == 0:
+        set_modifier(name, value, side, lane)
+        return
+    _command("nativeModifierTween", name, value, side, _modifier_target(side, lane), duration, ease)
+
+def get_modifier(name, side="player", lane=0):
+    name = _modifier_name(name)
+    if side == "both" or lane is None:
+        raise ValueError("get_modifier requires a single side and lane")
+    _modifier_target(side, lane)
+    return get_property(f"modifier.{side}.{lane}.{name}", _modifier_default(name))
+
+def get_modifiers(side="player", lane=0):
+    return {name: get_modifier(name, side, lane) for name in _MODIFIER_NAMES}
+
+def set_modifiers(values, side="player", lane=None):
+    for name, value in values.items():
+        set_modifier(name, value, side, lane)
+
+def clear_modifiers(side="both", lane=None, name=None):
+    name = None if name is None else _modifier_name(name)
+    _command("nativeModifierClear", side, _modifier_target(side, lane), name)
+    for group, i in _lanes(lane, side):
+        for key in _MODIFIER_NAMES if name is None else (name,):
+            _ctx()["state"].pop(f"modifier.{group}.{i}.{key}", None)
+
 def reset_modchart(side="both"):
     reset_strums(side)
     clear_note_modifiers(None, side)
+    clear_modifiers(side)
 
 def start_countdown():
     _command("countdown")
@@ -263,6 +334,7 @@ _api_names = (
     "tween_strum_offset", "tween_strum_scale", "set_strum_scale", "set_strums_alpha",
     "layout_strums", "spread_strums", "rotate_strums", "swap_strums", "set_note_curve", "set_note_spin", "set_note_fade",
     "set_note_follow_angle", "clear_note_modifiers", "reset_modchart",
+    "modifier_names", "set_modifier", "tween_modifier", "get_modifier", "get_modifiers", "set_modifiers", "clear_modifiers",
     "start_video", "camera_zoom", "camera_shake", "make_sprite",
     "remove_sprite", "play_animation", "change_noteskin", "switch_state",
     "open_substate", "close_substate", "log",

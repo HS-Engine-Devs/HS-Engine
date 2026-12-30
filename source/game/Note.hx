@@ -50,6 +50,54 @@ class Note extends FlxSprite
     var sustainSpacing:Float = 0;
     var sustainSpeed:Float = 1;
     var segmentDuration:Float = 0;
+    // Draw-only transforms leave hitboxes, judgement and external scripts alone.
+    public var modifierScale:Float=1;
+    public var modifierAngle:Float=0;
+    public var modifierAlpha:Float=1;
+    var modifierSustain:Bool=false;
+    var savedSustainScale:Float=1;
+    var savedSustainFlip:Bool=false;
+    var savedSustainOffsetX:Float=0;
+    var savedSustainOffsetY:Float=0;
+
+    public function fitModifierSustain(length:Float, down:Bool):Void {
+        if (!isSustainNote) return;
+        if (!modifierSustain) {
+            modifierSustain=true;
+            savedSustainScale=scale.y;
+            savedSustainFlip=flipY;
+            savedSustainOffsetX=offsetX;
+            savedSustainOffsetY=offsetY;
+        }
+        var target=Math.max(0.001,length/Math.max(1,frameHeight));
+        if (Math.abs(scale.y-target)>0.000001) {
+            scale.y=target;
+            updateHitbox();
+        }
+        flipY=down;
+    }
+    public function restoreModifierSustain():Void {
+        if (!modifierSustain) return;
+        modifierSustain=false;
+        scale.y=savedSustainScale;
+        flipY=savedSustainFlip;
+        offsetX=savedSustainOffsetX;
+        offsetY=savedSustainOffsetY;
+        updateHitbox();
+        clipRect=null;
+    }
+    override public function draw():Void {
+        if (modifierScale==1 && modifierAngle==0 && modifierAlpha==1) {
+            super.draw(); return;
+        }
+        var sx=scale.x; var sy=scale.y; var a=angle; var opacity=alpha;
+        scale.set(sx*modifierScale,isSustainNote?sy:sy*modifierScale);
+        if (!isSustainNote) angle+=modifierAngle;
+        alpha*=modifierAlpha;
+        super.draw();
+        scale.set(sx,sy); angle=a; alpha=opacity;
+    }
+
 
     public static function clearTypeCache():Void noteJsonMap = new Map();
 
@@ -311,6 +359,7 @@ class Note extends FlxSprite
     /** Reload only visuals, preserving hit flags, type, time, and sustain links. */
     public function applyNoteSkin(skin:NoteSkin):Void {
         if (hasTypeVisual || noteSkin == skin) return;
+        restoreModifierSustain();
         var anim = animation.curAnim == null ? colorsForLane() + "Scroll" : animation.curAnim.name;
         var wasFlipped = flipY;
         var oldAlpha = alpha;

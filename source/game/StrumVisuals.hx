@@ -6,8 +6,8 @@ using StringTools;
 
 /** The same receptor art used by gameplay and the chart tester. Positions, scripts and tweens belong to the caller. */
 class StrumVisuals {
-    public static function create(x:Float, y:Float, i:Int, stage:String, ?skin:NoteSkin):FlxSprite {
-		var babyArrow:FlxSprite = new FlxSprite(x, y);
+    public static function create(x:Float, y:Float, i:Int, stage:String, ?skin:NoteSkin, modchart:Bool=false):FlxSprite {
+		var babyArrow:FlxSprite = modchart ? new ModifierStrum(x,y) : new FlxSprite(x, y);
         install(babyArrow, i, stage, skin);
         babyArrow.x += Note.swagWidth * i;
         return babyArrow;

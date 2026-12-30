@@ -6,6 +6,8 @@ import system.Discord.DiscordClient;
 #end
 import game.NoteSplash;
 import game.StrumVisuals;
+import game.ModifierManager;
+import game.ModifierStrum;
 import game.SustainMath;
 import game.SingAnimationTiming;
 import game.CameraMotion;
@@ -203,6 +205,27 @@ class PlayState extends MusicBeatState
 	#end
 
 	public var notes:FlxTypedGroup<Note>;
+    public var modifierManager(default,null):ModifierManager = new ModifierManager();
+
+    public function setModifier(name:String,value:Float,side:String="player",lane:Int=-1):Bool
+        return modifierManager.set(name,value,side,lane,Conductor.songPosition);
+    public function tweenModifier(name:String,value:Float,duration:Float=0.5,ease:String="linear",side:String="player",lane:Int=-1):Bool
+        return modifierManager.tween(name,value,duration,ease,side,lane,Conductor.songPosition);
+    public function getModifier(name:String,side:String="player",lane:Int=0):Float
+        return modifierManager.get(name,side,lane,Conductor.songPosition);
+    public function clearModifiers(side:String="both",lane:Int=-1,?name:String):Bool
+        return modifierManager.clear(side,lane,name);
+
+    function updateModifierFrames():Void {
+        if (!modifierManager.used) return;
+        var time=Conductor.songPosition;
+        var step:Float=time/Math.max(1,Conductor.stepCrochet);
+        if (Conductor.tempoMap!=null) step=Conductor.tempoMap.stepAt(time);
+        else for (change in Conductor.bpmChangeMap)
+            if (change.songTime<=time) step=change.stepTime+(time-change.songTime)/(15000/change.bpm);
+        modifierManager.update(time,step/4,Config.downScroll,FlxG.height,Note.swagWidth);
+    }
+
 	public var unspawnNotes:Array<Note> = [];
     public var noteSkin(default, null):game.NoteSkin;
     var initialNoteSkin:game.NoteSkin;
@@ -223,6 +246,7 @@ class PlayState extends MusicBeatState
         noteSkin = next;
         if (strumLineNotes != null) strumLineNotes.forEach(function(spr:FlxSprite) {
             StrumVisuals.applySkin(spr, spr.ID, curStage, noteSkin);
+            if (Std.isOfType(spr,ModifierStrum)) (cast spr:ModifierStrum).customSkin=noteSkin!=null;
             #if sys
             system.python.PythonScript.refreshStrumScale(spr);
             #end
@@ -1752,6 +1776,10 @@ class PlayState extends MusicBeatState
 
 		variables.set("this", this);
         variables.set("changeNoteSkin", function(id:String):Bool return changeNoteSkin(id));
+        variables.set("setModifier", setModifier);
+        variables.set("tweenModifier", tweenModifier);
+        variables.set("getModifier", getModifier);
+        variables.set("clearModifiers", clearModifiers);
 
 		variables.set("inCutscene", inCutscene);
 		variables.set("curBeat", curBeat);
@@ -2695,6 +2723,7 @@ class PlayState extends MusicBeatState
             updateCameraAnchor();
             if (!isCameraOnForcedPos) snapCamFollowToPos(camFollow.x, camFollow.y);
         }
+        updateModifierFrames();
         syncHealthHud(true);
         chartSeekRestoreReady = true;
         Logger.log("Chart seek: history restored, " + seekReplayEventIndex + " events / " + (seekReplayStep - 1) + " steps");
@@ -3007,7 +3036,7 @@ class PlayState extends MusicBeatState
 		for (i in 0...4)
 		{
 			// FlxG.log.add(i);
-			var babyArrow:FlxSprite = StrumVisuals.create(strumLineX, strumLineY, i, curStage, noteSkin);
+			var babyArrow:FlxSprite = StrumVisuals.create(strumLineX, strumLineY, i, curStage, noteSkin, true);
 
 			#if sys
 		    setOnScripts("babyArrow", babyArrow);
@@ -3035,6 +3064,9 @@ class PlayState extends MusicBeatState
 				babyArrow.alpha = targetAlpha;
 
 			babyArrow.ID = i;
+            var modifierArrow:ModifierStrum=cast babyArrow;
+            modifierArrow.modifier=modifierManager.lane(player==1,i);
+            modifierArrow.customSkin=noteSkin!=null;
 
 			if (player == 1) {
 				playerStrums.add(babyArrow);
@@ -3346,6 +3378,8 @@ class PlayState extends MusicBeatState
 		#end
 
         if (runVideo || endingSong) return;
+        // Native modchart notes must continue to update their input flags even off-screen.
+        if (modifierManager.used && notes!=null) notes.forEachAlive(function(n:Note) n.active=true);
 		super.update(elapsed);
         if (runVideo || endingSong) return;
 
@@ -3542,11 +3576,15 @@ class PlayState extends MusicBeatState
 			#end
 		}
 
+        // Use the same song position as the note geometry (the normal clock can
+        // advance after super.update, and songStart may set initial modifiers).
+        updateModifierFrames();
 		var roundedSpeed:Float = FlxMath.roundDecimal(SONG.speed, 2);
 		if (unspawnNotes[0] != null)
 		{
 			var time:Float = 1500;
-			if(roundedSpeed < 1) time /= roundedSpeed;
+			if(roundedSpeed < 1) time /= Math.max(0.05,roundedSpeed);
+            if (modifierManager.used) time=Math.max(time,Math.min(12000,1500/Math.max(0.05,roundedSpeed*modifierManager.minimumSpeed)));
 
 			while (unspawnNotes.length > 0 && unspawnNotes[0].strumTime - Conductor.songPosition < time)
 			{
@@ -3593,7 +3631,9 @@ class PlayState extends MusicBeatState
 		            });
 				}
 
-				if (daNote.y > FlxG.height)
+                // Botplay may already have destroyed a hit tap above.
+                if (!daNote.alive || !daNote.exists) return;
+				if (!modifierManager.used && daNote.y > FlxG.height)
 				{
 					daNote.active = false;
 					daNote.visible = false;
@@ -3615,8 +3655,14 @@ class PlayState extends MusicBeatState
 					strumY = dadStrums.members[daNote.noteData].y;
 				}
 
-                if (Conductor.tempoMap != null && daNote.isSustainNote && !daNote.hasTypeVisual)
+                var modLane=modifierManager.lane(daNote.mustPress,daNote.noteData);
+                var customTravel=modifierManager.used && modLane.modifiedTravel;
+                if (!customTravel) daNote.restoreModifierSustain();
+                if (!customTravel && Conductor.tempoMap != null && daNote.isSustainNote && !daNote.hasTypeVisual)
                     daNote.fitSkinSustain(roundedSpeed, true);
+                // Lane positions are virtual: direct receptor properties remain the base layout.
+                strumX+=modLane.x;
+                strumY+=modLane.y;
 				strumX += daNote.offsetX;
 				strumY += daNote.offsetY;
 
@@ -3630,7 +3676,27 @@ class PlayState extends MusicBeatState
 				daNote.y = SustainMath.noteY(strumY, Conductor.songPosition, daNote.strumTime, roundedSpeed,
 					Config.downScroll, daNote.isSustainNote, isEnd, SONG.bpm, daNote.usesPixelArt(), Note.swagWidth);
 
-                if (daNote.isSustainNote && (daNote.noteSkin != null || (Conductor.tempoMap != null && !daNote.hasTypeVisual))) {
+                if (customTravel) {
+                    var remaining=daNote.strumTime-Conductor.songPosition;
+                    if (!daNote.isSustainNote) daNote.y=strumY+modLane.travel(remaining,roundedSpeed);
+                    else {
+                        // Both endpoints are evaluated by the same scroll function. This keeps
+                        // adjacent ticks joined during speed ramps and direction changes.
+                        var previous=daNote.prevNote==null ? remaining : daNote.prevNote.strumTime-Conductor.songPosition;
+                        var endY=center+modLane.travel(remaining,roundedSpeed);
+                        var startY=center+modLane.travel(previous,roundedSpeed);
+                        var length=Math.max(0.001,Math.abs(endY-startY));
+                        daNote.fitModifierSustain(length,modLane.effectiveDown);
+                        daNote.y=Math.min(startY,endY);
+                        var clipAllowed=(daNote.mustPress || !daNote.ignoreNote)
+                            && (!daNote.mustPress || daNote.wasGoodHit || (daNote.prevNote!=null && daNote.prevNote.wasGoodHit && !daNote.canBeHit));
+                        if (clipAllowed && previous<0) {
+                            var remainingLength=remaining<=0?0:Math.min(length,Math.abs(endY-center));
+                            var rows=Math.max(0.001,Math.min(daNote.frameHeight,remainingLength/Math.max(0.001,daNote.scale.y)));
+                            daNote.clipRect=new FlxRect(0,daNote.frameHeight-rows,daNote.frameWidth,rows);
+                        } else if (daNote.clipRect!=null) daNote.clipRect=null;
+                    }
+                } else if (daNote.isSustainNote && (daNote.noteSkin != null || (Conductor.tempoMap != null && !daNote.hasTypeVisual))) {
                     daNote.fitSkinSustain(roundedSpeed, Conductor.tempoMap != null);
                     var endY = center + (Config.downScroll ? 1 : -1)
                         * 0.45 * (Conductor.songPosition - daNote.strumTime) * roundedSpeed;
@@ -3703,6 +3769,15 @@ class PlayState extends MusicBeatState
                 #if sys
                 system.python.PythonScript.applyNoteModifiers(daNote,strum,Conductor.songPosition);
                 #end
+                if (modifierManager.used) {
+                    var headTime=daNote.isSustainNote && daNote.sustainParent!=null ? daNote.sustainParent.strumTime : daNote.strumTime;
+                    var headRemaining=headTime-Conductor.songPosition;
+                    daNote.x+=modLane.pathX(headRemaining);
+                    daNote.modifierScale=modLane.noteScale(headRemaining);
+                    daNote.modifierAngle=daNote.isSustainNote?0:modLane.noteAngle(headRemaining);
+                    daNote.modifierAlpha=modLane.noteAlpha(headRemaining);
+                }
+
 
 				if (!daNote.mustPress && daNote.wasGoodHit && !daNote.ignoreNote)
 				{
@@ -3762,11 +3837,14 @@ class PlayState extends MusicBeatState
 
 					daNote.kill();
 					notes.remove(daNote, true);
-					daNote.destroy();
-				}
+                    daNote.destroy();
+                    return;
+                }
 
 				var doKill:Bool = daNote.y < -daNote.height;
 				if(Config.downScroll) doKill = daNote.y > FlxG.height;
+                // Reverse/offset/boost must never judge or delete a future note based on Y.
+                if (modifierManager.used) doKill=Conductor.songPosition-daNote.strumTime>Math.max(Conductor.safeZoneOffset+10,600);
 
 				if (doKill)
 				{
@@ -3834,6 +3912,24 @@ class PlayState extends MusicBeatState
             rememberSeekCameraEffect(event);
         } else {
             switch (kind) {
+            case "set modifier", "tween modifier":
+                // value;side;lane;duration;ease (duration may use beat suffix, e.g. 2b)
+                var args=event.variable2==null?[]:event.variable2.split(";");
+                var value=args.length>0?Std.parseFloat(args[0]):Math.NaN;
+                var side=args.length>1?StringTools.trim(args[1]).toLowerCase():"player";
+                var lane:Int=-1;
+                var valid=true;
+                if (args.length>2 && StringTools.trim(args[2])!="" && StringTools.trim(args[2])!="all") {
+                    var parsed=Std.parseInt(StringTools.trim(args[2]));
+                    if (parsed==null) valid=false; else lane=parsed;
+                }
+                var duration=kind=="tween modifier" && args.length>3?EventDuration.seconds(args[3],Conductor.crochet):0;
+                var ease=args.length>4?StringTools.trim(args[4]):"linear";
+                if (!valid || !modifierManager.tween(event.variable1,value,duration,ease,side,lane,event.strumtime))
+                    Logger.warn("Invalid modifier event: "+event.variable1+" / "+event.variable2);
+            case "clear modifiers":
+                var side=event.variable1==null || StringTools.trim(event.variable1)==""?"both":StringTools.trim(event.variable1).toLowerCase();
+                if (!modifierManager.clear(side,-1,event.variable2)) Logger.warn("Invalid clear modifiers event");
 			case "bpm change":
 				var newBPM = Std.parseFloat(event.variable1);
 				if (Conductor.tempoMap == null && Math.isFinite(newBPM) && newBPM > 0) {
@@ -4542,7 +4638,8 @@ class PlayState extends MusicBeatState
 	}
 
 	private function createNoteSplash(note:Int){
-		bigSplashy = new NoteSplash(playerStrums.members[note].x, playerStrums.members[note].y, note);
+		var effect=modifierManager.lane(true,note);
+        bigSplashy = new NoteSplash(playerStrums.members[note].x+effect.x, playerStrums.members[note].y+effect.y, note);
 		bigSplashy.cameras = [camHUD];
 		add(bigSplashy);
 
@@ -5672,6 +5769,7 @@ class PlayState extends MusicBeatState
             for (note in unspawnNotes) if (note != null) note.destroy();
             unspawnNotes = [];
         }
+        modifierManager.clear();
         noteBehaviors.clear();
         nativeNoteSounds = new Map();
         if (rainIntensityTween != null && !rainIntensityTween.finished) rainIntensityTween.cancel();
