@@ -6,6 +6,8 @@ typedef TempoPoint = {
     var bpm:Float;
     var curve:String;
     var ?tension:Float;
+    /** "beat" means BPM is shaped in musical progress; omitted = legacy time. */
+    var ?domain:String;
 }
 
 /** BPM automation integrated against audio time, not an accumulated frame timer. */
@@ -15,6 +17,7 @@ class TempoMap {
     public var points(default, null):Array<TempoPoint>;
     var steps:Array<Float> = [];
     var tensions:Array<Float> = [];
+    var beatCurves:Array<BeatTempoCurve> = [];
 
     public static function clean(raw:Dynamic, base:Float):Array<TempoPoint> {
         var result:Array<TempoPoint> = [];
@@ -35,7 +38,9 @@ class TempoMap {
             var rawTension = Std.parseFloat(Std.string(Reflect.field(entry, "tension")));
             var tension = Math.isFinite(rawTension) ? clampTension(rawTension) : 0.0;
             // Keep a saved custom setting when switching between modes.
-            result.push({time:t, bpm:bpm, curve:curve, tension:tension});
+            var point:TempoPoint = {time:t, bpm:bpm, curve:curve, tension:tension};
+            if (Std.string(Reflect.field(entry,"domain")).toLowerCase() == "beat") point.domain = "beat";
+            result.push(point);
         }
         result.sort(function(a,b) return a.time < b.time ? -1 : a.time > b.time ? 1 : 0);
         var unique:Array<TempoPoint> = [];
@@ -94,20 +99,38 @@ class TempoMap {
         }
     }
 
+    public static inline function isBeatDomain(p:TempoPoint):Bool
+        return p != null && p.domain == "beat";
+
+    static function makeBeatCurve(a:TempoPoint,b:TempoPoint):BeatTempoCurve {
+        return new BeatTempoCurve(a.bpm,b.bpm,a.curve,tensionOf(a));
+    }
+
     /** Evaluate an individual interval. Hold returns its LEFT limit even at u=1;
         bpmAt() picks the next point at the exact boundary. Used by the graph too. */
     public static function segmentBpm(a:TempoPoint,b:TempoPoint,u:Float):Float {
         if (b == null) return a.bpm;
         u = Math.max(0,Math.min(1,u));
+        if (isBeatDomain(a)) return makeBeatCurve(a,b).bpmAtTimeFraction(u);
         return a.bpm + (b.bpm-a.bpm)*shape(a.curve,tensionOf(a),u);
+    }
+
+    /** Reuse one curve when drawing multiple samples of an interval. */
+    public static function segmentSampler(a:TempoPoint,b:TempoPoint):Float->Float {
+        if (b != null && isBeatDomain(a)) {
+            var curve = makeBeatCurve(a,b);
+            return curve.bpmAtTimeFraction;
+        }
+        return function(u:Float):Float return segmentBpm(a,b,u);
     }
 
     /** Integrated BPM in normalized interval time (multiply by interval ms). */
     static inline function area(a:TempoPoint,b:TempoPoint,t:Float,u:Float):Float
         return a.bpm*u + (b.bpm-a.bpm)*shapeIntegral(a.curve,t,u);
 
-    /** Exact musical length of a time-domain tempo segment, in quarter-note beats. */
+    /** Musical length of a tempo segment, in quarter-note beats. */
     public static function segmentBeats(a:TempoPoint,b:TempoPoint):Float {
+        if (isBeatDomain(a)) return (b.time-a.time)/(60000.0*makeBeatCurve(a,b).total);
         return (b.time-a.time)*area(a,b,tensionOf(a),1)/60000.0;
     }
 
@@ -115,8 +138,10 @@ class TempoMap {
         The same integral as the gameplay clock is used for every curve type.
         This does not depend on either endpoint's current timestamp. */
     public static function segmentDurationMs(a:TempoPoint,b:TempoPoint,beats:Float):Float {
+        if (!Math.isFinite(beats) || beats < 0) return Math.NaN;
+        if (isBeatDomain(a)) return beats*60000.0*makeBeatCurve(a,b).total;
         var meanBpm = area(a,b,tensionOf(a),1);
-        if (!Math.isFinite(beats) || beats < 0 || !Math.isFinite(meanBpm) || meanBpm <= 0)
+        if (!Math.isFinite(meanBpm) || meanBpm <= 0)
             return Math.NaN;
         return beats*60000.0/meanBpm;
     }
@@ -152,7 +177,10 @@ class TempoMap {
         for (i in 1...points.length) {
             var a = points[i-1];
             var b = points[i];
-            steps.push(steps[i-1] + (b.time-a.time)*area(a,b,tensions[i-1],1)/15000.0);
+            var curve = isBeatDomain(a) ? makeBeatCurve(a,b) : null;
+            beatCurves.push(curve);
+            var meanBpm = curve == null ? area(a,b,tensions[i-1],1) : 1/curve.total;
+            steps.push(steps[i-1] + (b.time-a.time)*meanBpm/15000.0);
         }
     }
 
@@ -174,6 +202,8 @@ class TempoMap {
         if (i+1 >= points.length || a.curve == "hold") return a.bpm;
         var b = points[i+1];
         var u = Math.min(1,(time-a.time)/(b.time-a.time));
+        var curve = beatCurves[i];
+        if (curve != null) return curve.bpmAtTimeFraction(u);
         return a.bpm + (b.bpm-a.bpm)*shape(a.curve,tensions[i],u);
     }
 
@@ -186,6 +216,9 @@ class TempoMap {
             return steps[i] + a.bpm*dt/15000.0;
         var b = points[i+1];
         var span = b.time-a.time;
+        var curve = beatCurves[i];
+        if (curve != null)
+            return steps[i] + (steps[i+1]-steps[i])*curve.beatFraction(dt/span);
         return steps[i] + area(a,b,tensions[i],Math.min(1,dt/span))*span/15000.0;
     }
 
@@ -199,6 +232,9 @@ class TempoMap {
 
         var b = points[i+1];
         var span = b.time-a.time;
+        var curve = beatCurves[i];
+        if (curve != null)
+            return a.time + span*curve.timeFraction((step-steps[i])/(steps[i+1]-steps[i]));
         var target = stepArea/span;
         var delta = b.bpm-a.bpm;
         var tension:Float = tensions[i];

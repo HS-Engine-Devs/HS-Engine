@@ -10,6 +10,10 @@ import flixel.ui.FlxButton;
 import openfl.display.Shape;
 import openfl.geom.Rectangle;
 import system.TempoMap;
+import system.BeatTempoCurve;
+import system.Section.SwagSection;
+import system.TimeSignature;
+import system.TimeSignature.MeterData;
 import system.TempoMap.TempoPoint;
 import states.editors.charting.ChartEditorTheme as Theme;
 
@@ -45,6 +49,7 @@ class TempoAutomationSubState extends FlxSubState {
     var bpmInput:FlxUIInputText;
     var beatsInput:FlxUIInputText;
     var durationLabel:FlxText;
+    var durationPreviewKey:String;
     var curveButtons:Array<FlxButton> = [];
     var curveModes:Array<String> = ["linear","hold","curve","smooth"];
     var curveNames:Array<String> = ["Linear","Hold","Custom","Smooth"];
@@ -56,6 +61,12 @@ class TempoAutomationSubState extends FlxSubState {
     var sliderY:Int;
     var sliderW:Int;
     var modeButton:FlxButton;
+    var domainButton:FlxButton;
+    var lengthUnitButton:FlxButton;
+    var sections:Array<SwagSection>;
+    var useBars:Bool = false;
+    var beatsPerBar:Float = 4;
+    var lengthMeter:MeterData = {numerator:4,denominator:4};
     var detail:FlxText;
     var rangeLabel:FlxText;
     var yLabels:Array<FlxText> = [];
@@ -69,7 +80,7 @@ class TempoAutomationSubState extends FlxSubState {
     var topBpm:Float = 300;
 
     public function new(initial:Array<TempoPoint>, enabled:Bool, baseBpm:Float, length:Float,
-        playhead:Float, onResult:Array<TempoPoint>->Void) {
+        playhead:Float, onResult:Array<TempoPoint>->Void, ?sections:Array<SwagSection>) {
         super(0x00000000);
         this.points = TempoMap.clean(initial,baseBpm);
         this.enabled = enabled;
@@ -77,6 +88,7 @@ class TempoAutomationSubState extends FlxSubState {
         this.duration = Math.max(1000,length);
         this.playhead = playhead;
         this.result = onResult;
+        this.sections = sections;
         if (points.length == 0) points.push({time:0,bpm:baseBpm,curve:"linear"});
         if (!enabled && points.length == 1) points[0].curve = "linear";
         for (p in points) {
@@ -132,7 +144,8 @@ class TempoAutomationSubState extends FlxSubState {
         var row = y+h-148;
         add(Theme.caption(x+20,row-17,140,"TIME (SECONDS)"));
         add(Theme.caption(x+162,row-17,105,"BPM"));
-        add(Theme.caption(x+272,row-17,140,"LENGTH (BEATS)"));
+        lengthUnitButton = Theme.button(x+272,row-22,136,20,"Length: Beats",toggleLengthUnit,"tab",11);
+        add(lengthUnitButton);
         timeInput = Theme.input(x+20,row,128,"");
         bpmInput = Theme.input(x+162,row,98,"");
         beatsInput = Theme.input(x+272,row,136,"");
@@ -154,9 +167,12 @@ class TempoAutomationSubState extends FlxSubState {
             add(button);
         }
 
-        sliderX = x+398;
+        add(Theme.caption(x+398,curveRow-18,145,"CURVE DOMAIN"));
+        domainButton = Theme.button(x+398,curveRow,145,29,"",toggleCurveDomain);
+        add(domainButton);
+        sliderX = x+560;
         sliderY = curveRow+12;
-        sliderW = w-430;
+        sliderW = w-592;
         tensionLabel = Theme.caption(sliderX,curveRow-18,sliderW,"");
         add(tensionLabel);
         sliderTrack = Theme.box(sliderX,sliderY,sliderW,6,Theme.BG,Theme.BORDER);
@@ -230,6 +246,38 @@ class TempoAutomationSubState extends FlxSubState {
         if (mode == "curve" && segmentStart.curve != "curve" && TempoMap.tensionOf(segmentStart) == 0)
             segmentStart.tension = 0.5;
         segmentStart.curve = mode;
+        enabled = true;
+        updateFields();
+        redraw();
+    }
+
+    function toggleLengthUnit():Void {
+        if (!commitPointFields() || segmentEnd() == null) return;
+        useBars = !useBars;
+        updateFields();
+        redraw();
+    }
+
+    /** Bar length at the LEFT point, measured using this edited tempo map.
+        This is a fixed-meter conversion, not a walk across meter changes. */
+    function meterForSegment():MeterData {
+        if (sections == null || sections.length == 0 || segmentStart == null)
+            return {numerator:4,denominator:4};
+        var step = 0.0;
+        var index = points.indexOf(segmentStart);
+        for (i in 0...index)
+            step += TempoMap.segmentBeats(points[i],points[i+1])*4;
+        var boundary = 0.0;
+        for (section in sections) {
+            boundary += TimeSignature.sectionLength(section);
+            if (step < boundary-0.0000001) return TimeSignature.of(section);
+        }
+        return TimeSignature.of(sections[sections.length-1]);
+    }
+
+    function toggleCurveDomain():Void {
+        if (!commitPointFields() || segmentEnd() == null) return;
+        segmentStart.domain = TempoMap.isBeatDomain(segmentStart) ? "time" : "beat";
         enabled = true;
         updateFields();
         redraw();
@@ -318,9 +366,10 @@ class TempoAutomationSubState extends FlxSubState {
             } else {
                 var length = b.time-a.time;
                 var samples = Std.int(Math.max(1,Math.min(256,Math.ceil(Math.abs(px(end)-px(start))/4))));
+                var sample = TempoMap.segmentSampler(a,b);
                 for (j in 0...(samples+1)) {
                     var t = start+(end-start)*j/samples;
-                    var bpm = TempoMap.segmentBpm(a,b,(t-a.time)/length);
+                    var bpm = sample((t-a.time)/length);
                     if (j == 0) g.moveTo(px(t),py(bpm)); else g.lineTo(px(t),py(bpm));
                 }
             }
@@ -358,17 +407,23 @@ class TempoAutomationSubState extends FlxSubState {
             curveButtons[i].label.text = (activeMode ? "> " : "") + curveNames[i];
             curveButtons[i].active = hasSegment;
         }
+        var beatDomain = hasSegment && TempoMap.isBeatDomain(segmentStart);
+        domainButton.label.text = hasSegment ? (beatDomain ? "Beats" : "Seconds") : "--";
+        domainButton.active = hasSegment;
         var tension = hasSegment ? TempoMap.tensionOf(segmentStart) : 0.0;
         var custom = hasSegment && segmentStart.curve == "curve";
         sliderKnob.x = sliderX+(sliderW-1)*(tension+1)*0.5-sliderKnob.width/2;
         sliderKnob.alpha = custom ? 1 : 0.45;
         var percent = Math.round(tension*100);
         tensionLabel.text = custom
-            ? "TENSION " + (percent > 0 ? "+" : "") + percent + "%  (- late / + early)"
+            ? "TENSION " + (percent > 0 ? "+" : "") + percent + (beatDomain ? "%  (- early / + late)" : "%  (- late / + early)")
             : (hasSegment ? "TENSION (drag to use Custom)" : "TENSION (select interval first)");
         rangeLabel.text = Std.string(Math.round(zoom*100))+"%  /  "+points.length+" points";
         detail.text = !enabled ? "OFF: Apply restores section BPM."
-            : "Beats set the interval length. Its right point moves; audio and note times stay unchanged.";
+            : (useBars ? "Bars use the meter at the interval start. Click the length unit to switch."
+                : (beatDomain ? "BPM vs beats: logarithmic / exponential timing. Length moves the right point."
+                    : "BPM vs seconds: legacy timing. Length moves the right point."));
+        durationPreviewKey = null;
         refreshDurationLabel();
     }
 
@@ -379,7 +434,13 @@ class TempoAutomationSubState extends FlxSubState {
         timeInput.text = timeText;
         bpmInput.text = bpmText;
         var end = segmentEnd();
-        beatsText = end == null ? "" : formatNumber(TempoMap.segmentBeats(segmentStart,end),6);
+        if (useBars) {
+            lengthMeter = meterForSegment();
+            beatsPerBar = BeatTempoCurve.beatsInBars(1,lengthMeter.numerator,lengthMeter.denominator);
+        } else beatsPerBar = 1;
+        lengthUnitButton.label.text = useBars ? "Bars ("+TimeSignature.label(lengthMeter)+")" : "Length: Beats";
+        lengthUnitButton.active = end != null;
+        beatsText = end == null ? "" : formatNumber(TempoMap.segmentBeats(segmentStart,end)/beatsPerBar,6);
         beatsInput.text = beatsText;
         beatsInput.active = end != null;
         beatsInput.alpha = end != null ? 1 : 0.45;
@@ -394,11 +455,12 @@ class TempoAutomationSubState extends FlxSubState {
     // Calculate with the proposed BPM, without mutating the endpoints on invalid input.
     function proposedBeatEnd(bpm:Float,beats:Float):Float {
         var end = segmentEnd();
+        beats *= beatsPerBar;
         if (end == null || !Math.isFinite(beats) || beats <= 0
             || !Math.isFinite(bpm) || bpm < TempoMap.MIN_BPM || bpm > TempoMap.MAX_BPM)
             return Math.NaN;
         var a:TempoPoint = {time:segmentStart.time,bpm:selected == segmentStart ? bpm : segmentStart.bpm,
-            curve:segmentStart.curve,tension:TempoMap.tensionOf(segmentStart)};
+            curve:segmentStart.curve,tension:TempoMap.tensionOf(segmentStart),domain:segmentStart.domain};
         var b:TempoPoint = {time:end.time,bpm:selected == end ? bpm : end.bpm,
             curve:end.curve,tension:TempoMap.tensionOf(end)};
         return a.time + TempoMap.segmentDurationMs(a,b,beats);
@@ -406,7 +468,7 @@ class TempoAutomationSubState extends FlxSubState {
 
     function beatEndError(t:Float):String {
         if (!Math.isFinite(t) || segmentStart == null || t <= segmentStart.time)
-            return "Enter a positive number of beats.";
+            return "Enter a positive length.";
         if (t > duration + 0.000001 || Math.min(t,duration) <= segmentStart.time)
             return "Interval would end outside the track.";
         var end = segmentEnd();
@@ -419,15 +481,18 @@ class TempoAutomationSubState extends FlxSubState {
 
     function refreshDurationLabel():Void {
         if (durationLabel == null) return;
+        var key = timeInput.text+"|"+bpmInput.text+"|"+beatsInput.text;
+        if (key == durationPreviewKey) return;
+        durationPreviewKey = key;
         var end = segmentEnd();
         var label:String;
         if (end == null) {
-            label = "Add a second point to set beats.";
+            label = "Add a second point to set length.";
         } else if (beatsInput.text != beatsText) {
             var bpm = bpmInput.text != bpmText ? Std.parseFloat(bpmInput.text) : selected.bpm;
             var t = proposedBeatEnd(bpm,Std.parseFloat(beatsInput.text));
             var error = beatEndError(t);
-            label = timeInput.text != timeText ? "Edit time OR beats, not both."
+            label = timeInput.text != timeText ? "Edit time OR length, not both."
                 : (error != null ? error : "Preview: "+formatNumber((t-segmentStart.time)/1000,6)
                     +" s\nEnd: "+exactTimeLabel(t));
         } else {
@@ -456,7 +521,7 @@ class TempoAutomationSubState extends FlxSubState {
         var editBeats = beatsInput.text != beatsText;
         focusOff();
         if (editBeats && timeInput.text != timeText) {
-            detail.text = "Edit either TIME or LENGTH (BEATS), then Set point.";
+            detail.text = "Edit either TIME or LENGTH, then Set point.";
             return false;
         }
         if (!Math.isFinite(t) || t < 0 || t > duration || !Math.isFinite(b) || b < TempoMap.MIN_BPM || b > TempoMap.MAX_BPM) {
@@ -626,7 +691,21 @@ class TempoAutomationSubState extends FlxSubState {
                     // The quartic custom family has midpoint range 1/16..15/16.
                     var bpm = topBpm-(topBpm-TempoMap.MIN_BPM)*(y-handleGrabOffset)/(gh-1);
                     var normalized = (bpm-segmentStart.bpm)/(end.bpm-segmentStart.bpm);
-                    setTension((normalized-0.5)/0.4375);
+                    if (TempoMap.isBeatDomain(segmentStart)) {
+                        // Find the exponential tension whose audio-time midpoint
+                        // matches the dragged BPM. Positive tension is later.
+                        var lo = -1.0;
+                        var hi = 1.0;
+                        for (i in 0...18) {
+                            var mid = (lo+hi)*0.5;
+                            var curve = new BeatTempoCurve(segmentStart.bpm,end.bpm,"curve",mid);
+                            var value = (curve.bpmAtTimeFraction(0.5)-segmentStart.bpm)/(end.bpm-segmentStart.bpm);
+                            if (value > normalized) lo = mid; else hi = mid;
+                        }
+                        setTension((lo+hi)*0.5);
+                    } else {
+                        setTension((normalized-0.5)/0.4375);
+                    }
                 }
             }
         } else if (!FlxG.mouse.pressed) tensionDragging = 0;

@@ -3038,7 +3038,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                 if (points.length > 0) ensureSections(audioLimit());
                 updateGrid();
                 showStatus(points.length == 0 ? "Section BPM restored" : "Tempo automation applied");
-            }));
+            }, _song.notes));
     }
 
     function playtest():Void {
