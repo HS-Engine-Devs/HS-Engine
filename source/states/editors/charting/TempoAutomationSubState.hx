@@ -21,12 +21,15 @@ class TempoAutomationSubState extends FlxSubState {
     var playhead:Float;
     var result:Array<TempoPoint>->Void;
     var selected:TempoPoint;
+    // The point and interval selections are distinct. A point selects its
+    // incoming interval (the first point selects its outgoing one).
     var segmentStart:TempoPoint;
     var tensionDragging:Int = 0; // 1: slider, 2: graph handle
     var handleGrabOffset:Float = 0;
     var lastHandleMouseY:Float = 0;
     var timeText:String = "";
     var bpmText:String = "";
+    var beatsText:String = "";
     var enabled:Bool;
     var dragging:Bool = false;
     var dragX:Float;
@@ -40,6 +43,8 @@ class TempoAutomationSubState extends FlxSubState {
     var graph:FlxSprite;
     var timeInput:FlxUIInputText;
     var bpmInput:FlxUIInputText;
+    var beatsInput:FlxUIInputText;
+    var durationLabel:FlxText;
     var curveButtons:Array<FlxButton> = [];
     var curveModes:Array<String> = ["linear","hold","curve","smooth"];
     var curveNames:Array<String> = ["Linear","Hold","Custom","Smooth"];
@@ -127,13 +132,17 @@ class TempoAutomationSubState extends FlxSubState {
         var row = y+h-148;
         add(Theme.caption(x+20,row-17,140,"TIME (SECONDS)"));
         add(Theme.caption(x+162,row-17,105,"BPM"));
+        add(Theme.caption(x+272,row-17,140,"LENGTH (BEATS)"));
         timeInput = Theme.input(x+20,row,128,"");
         bpmInput = Theme.input(x+162,row,98,"");
+        beatsInput = Theme.input(x+272,row,136,"");
         add(timeInput);
         add(bpmInput);
-        add(Theme.button(x+272,row-2,110,30,"Set point",setPoint));
-        add(Theme.button(x+394,row-2,94,30,"Delete point",function() deletePoint(selected),"danger",12));
-        add(Theme.caption(x+504,row+3,w-524,"Wheel: zoom time  |  Drag diamond: tension"));
+        add(beatsInput);
+        add(Theme.button(x+420,row-2,105,30,"Set point",setPoint));
+        add(Theme.button(x+537,row-2,94,30,"Delete point",function() deletePoint(selected),"danger",12));
+        durationLabel = Theme.caption(x+645,row-8,Math.max(1,w-665),"");
+        add(durationLabel);
 
         var curveRow = y+h-89;
         intervalLabel = Theme.caption(x+20,curveRow-18,365,"");
@@ -170,6 +179,9 @@ class TempoAutomationSubState extends FlxSubState {
         redraw();
     }
 
+    // Flixel processes sound shortcuts globally, independently of text focus.
+    // Keep them suspended for the entire modal, including the first click
+    // and fast keyboard input. Do not change the actual volume or mute state.
     function suspendSoundHotkeys():Void {
         if (soundHotkeysSuspended) return;
         previousMuteKeys = FlxG.sound.muteKeys;
@@ -190,6 +202,7 @@ class TempoAutomationSubState extends FlxSubState {
     }
 
     override public function destroy():Void {
+        // Also restore if the parent state is destroyed without Apply/Cancel.
         restoreSoundHotkeys();
         super.destroy();
     }
@@ -212,12 +225,13 @@ class TempoAutomationSubState extends FlxSubState {
     }
 
     function setCurve(mode:String):Void {
-        if (segmentEnd() == null) return;
+        if (!commitPointFields() || segmentEnd() == null) return;
         // A newly chosen Custom curve gets a visible starting bend.
         if (mode == "curve" && segmentStart.curve != "curve" && TempoMap.tensionOf(segmentStart) == 0)
             segmentStart.tension = 0.5;
         segmentStart.curve = mode;
         enabled = true;
+        updateFields();
         redraw();
     }
 
@@ -228,6 +242,7 @@ class TempoAutomationSubState extends FlxSubState {
         segmentStart.curve = "curve";
         segmentStart.tension = value;
         enabled = true;
+        updateFields();
         redraw();
     }
 
@@ -284,6 +299,8 @@ class TempoAutomationSubState extends FlxSubState {
             yLabels[i].text = Std.string(Math.round(topBpm-(topBpm-TempoMap.MIN_BPM)*i/5));
         }
         for (i in 0...5) xLabels[i].text = timeLabel(viewStart+span()*i/4);
+        // Draw the same segment evaluator used by Conductor. Sample only the
+        // visible interval, with enough samples for a smooth screen-space path.
         for (i in 0...points.length) {
             var a = points[i];
             var b = i+1 < points.length ? points[i+1] : null;
@@ -351,21 +368,80 @@ class TempoAutomationSubState extends FlxSubState {
             : (hasSegment ? "TENSION (drag to use Custom)" : "TENSION (select interval first)");
         rangeLabel.text = Std.string(Math.round(zoom*100))+"%  /  "+points.length+" points";
         detail.text = !enabled ? "OFF: Apply restores section BPM."
-            : "Highlighted interval: changes apply from its left point to its right point. Audio stays unchanged.";
+            : "Beats set the interval length. Its right point moves; audio and note times stay unchanged.";
+        refreshDurationLabel();
     }
 
     function updateFields():Void {
         if (selected == null) return;
-        timeText = Std.string(Math.round(selected.time)/1000);
+        timeText = formatNumber(selected.time/1000,6);
         bpmText = Std.string(Math.round(selected.bpm*100)/100);
         timeInput.text = timeText;
         bpmInput.text = bpmText;
+        var end = segmentEnd();
+        beatsText = end == null ? "" : formatNumber(TempoMap.segmentBeats(segmentStart,end),6);
+        beatsInput.text = beatsText;
+        beatsInput.active = end != null;
+        beatsInput.alpha = end != null ? 1 : 0.45;
+        if (end == null) beatsInput.hasFocus = false;
+    }
+
+    function formatNumber(value:Float, decimals:Int):String {
+        var factor = Math.pow(10,decimals);
+        return Std.string(Math.fround(value*factor)/factor);
+    }
+
+    // Calculate with the proposed BPM, without mutating the endpoints on invalid input.
+    function proposedBeatEnd(bpm:Float,beats:Float):Float {
+        var end = segmentEnd();
+        if (end == null || !Math.isFinite(beats) || beats <= 0
+            || !Math.isFinite(bpm) || bpm < TempoMap.MIN_BPM || bpm > TempoMap.MAX_BPM)
+            return Math.NaN;
+        var a:TempoPoint = {time:segmentStart.time,bpm:selected == segmentStart ? bpm : segmentStart.bpm,
+            curve:segmentStart.curve,tension:TempoMap.tensionOf(segmentStart)};
+        var b:TempoPoint = {time:end.time,bpm:selected == end ? bpm : end.bpm,
+            curve:end.curve,tension:TempoMap.tensionOf(end)};
+        return a.time + TempoMap.segmentDurationMs(a,b,beats);
+    }
+
+    function beatEndError(t:Float):String {
+        if (!Math.isFinite(t) || segmentStart == null || t <= segmentStart.time)
+            return "Enter a positive number of beats.";
+        if (t > duration + 0.000001 || Math.min(t,duration) <= segmentStart.time)
+            return "Interval would end outside the track.";
+        var end = segmentEnd();
+        if (end == null) return "Select an interval first.";
+        var next = points.indexOf(end)+1;
+        if (next < points.length && t >= points[next].time)
+            return "Interval would reach the next tempo point.";
+        return null;
+    }
+
+    function refreshDurationLabel():Void {
+        if (durationLabel == null) return;
+        var end = segmentEnd();
+        var label:String;
+        if (end == null) {
+            label = "Add a second point to set beats.";
+        } else if (beatsInput.text != beatsText) {
+            var bpm = bpmInput.text != bpmText ? Std.parseFloat(bpmInput.text) : selected.bpm;
+            var t = proposedBeatEnd(bpm,Std.parseFloat(beatsInput.text));
+            var error = beatEndError(t);
+            label = timeInput.text != timeText ? "Edit time OR beats, not both."
+                : (error != null ? error : "Preview: "+formatNumber((t-segmentStart.time)/1000,6)
+                    +" s\nEnd: "+exactTimeLabel(t));
+        } else {
+            label = "Length: "+formatNumber((end.time-segmentStart.time)/1000,6)
+                +" s\nEnd: "+exactTimeLabel(end.time);
+        }
+        if (durationLabel.text != label) durationLabel.text = label;
     }
 
     function sortPoints():Void points.sort(function(a,b) return a.time < b.time ? -1 : a.time > b.time ? 1 : 0);
 
     function hasPendingPoint():Bool {
-        return selected != null && (timeInput.text != timeText || bpmInput.text != bpmText);
+        return selected != null && (timeInput.text != timeText || bpmInput.text != bpmText
+            || beatsInput.text != beatsText);
     }
 
     function setPoint():Void {
@@ -377,10 +453,34 @@ class TempoAutomationSubState extends FlxSubState {
         // Preserve the exact old millisecond/float values when a field is unchanged.
         var t = timeInput.text != timeText ? Std.parseFloat(timeInput.text)*1000 : selected.time;
         var b = bpmInput.text != bpmText ? Std.parseFloat(bpmInput.text) : selected.bpm;
-        timeInput.hasFocus = bpmInput.hasFocus = false;
+        var editBeats = beatsInput.text != beatsText;
+        focusOff();
+        if (editBeats && timeInput.text != timeText) {
+            detail.text = "Edit either TIME or LENGTH (BEATS), then Set point.";
+            return false;
+        }
         if (!Math.isFinite(t) || t < 0 || t > duration || !Math.isFinite(b) || b < TempoMap.MIN_BPM || b > TempoMap.MAX_BPM) {
             detail.text = "Invalid input: time must be inside the track, BPM 1-999.";
             return false;
+        }
+        if (editBeats) {
+            var end = segmentEnd();
+            var newTime = proposedBeatEnd(b,Std.parseFloat(beatsInput.text));
+            var error = beatEndError(newTime);
+            if (error != null) {
+                detail.text = error;
+                return false;
+            }
+            // No reorder, overwrite, or silent clipping of a musical interval.
+            // A tiny tolerance is only for floating point error at the track end.
+            selected.bpm = b;
+            end.time = Math.min(duration,newTime);
+            topBpm = Math.min(TempoMap.MAX_BPM,Math.max(topBpm,Math.ceil(b/50)*50));
+            selectPoint(end);
+            enabled = true;
+            updateFields();
+            redraw();
+            return true;
         }
         var oldTime = selected.time;
         selected.time = selected == points[0] ? 0 : (timeInput.text == timeText ? selected.time : clip(t,0.001,duration));
@@ -452,14 +552,14 @@ class TempoAutomationSubState extends FlxSubState {
     }
 
     function focusOff():Void {
-        timeInput.hasFocus = bpmInput.hasFocus = false;
+        timeInput.hasFocus = bpmInput.hasFocus = beatsInput.hasFocus = false;
     }
 
     override public function update(elapsed:Float):Void {
         if (finished) return;
         if (!FlxG.keys.pressed.ESCAPE) keysReady = true;
         if (keysReady && FlxG.keys.justPressed.ESCAPE) { finish(null); return; }
-        if (FlxG.keys.justPressed.ENTER && (timeInput.hasFocus || bpmInput.hasFocus)) setPoint();
+        if (FlxG.keys.justPressed.ENTER && (timeInput.hasFocus || bpmInput.hasFocus || beatsInput.hasFocus)) setPoint();
         var mouse = FlxG.mouse.getScreenPosition();
         var x = mouse.x-gx;
         var y = mouse.y-gy;
@@ -547,6 +647,7 @@ class TempoAutomationSubState extends FlxSubState {
             }
         } else if (!FlxG.mouse.pressed) dragging = false;
         super.update(elapsed);
+        refreshDurationLabel();
     }
 
     function finish(value:Array<TempoPoint>):Void {

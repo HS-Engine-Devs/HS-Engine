@@ -106,6 +106,21 @@ class TempoMap {
     static inline function area(a:TempoPoint,b:TempoPoint,t:Float,u:Float):Float
         return a.bpm*u + (b.bpm-a.bpm)*shapeIntegral(a.curve,t,u);
 
+    /** Exact musical length of a time-domain tempo segment, in quarter-note beats. */
+    public static function segmentBeats(a:TempoPoint,b:TempoPoint):Float {
+        return (b.time-a.time)*area(a,b,tensionOf(a),1)/60000.0;
+    }
+
+    /** Solve the duration of a complete normalized curve for N beats.
+        The same integral as the gameplay clock is used for every curve type.
+        This does not depend on either endpoint's current timestamp. */
+    public static function segmentDurationMs(a:TempoPoint,b:TempoPoint,beats:Float):Float {
+        var meanBpm = area(a,b,tensionOf(a),1);
+        if (!Math.isFinite(beats) || beats < 0 || !Math.isFinite(meanBpm) || meanBpm <= 0)
+            return Math.NaN;
+        return beats*60000.0/meanBpm;
+    }
+
     /** Null means use the original section-based BPM behavior. */
     public static function create(raw:Dynamic, base:Float):TempoMap {
         var valid = clean(raw, base);
