@@ -4,13 +4,14 @@ import flixel.FlxG;
 import flixel.FlxSprite;
 import flixel.graphics.frames.FlxAtlasFrames;
 import flixel.group.FlxSpriteGroup;
-import flixel.math.FlxMath;
 import flixel.util.FlxColor;
 
 using StringTools;
 
 class MenuItem extends FlxSpriteGroup
 {
+	// Relative index (kept for menu/script compatibility). StoryMenuState
+	// positions every item using its measured banner height.
 	public var targetY:Float = 0;
 	public var week:FlxSprite;
 	public var flashingInt:Int = 0;
@@ -21,6 +22,17 @@ class MenuItem extends FlxSpriteGroup
 		week = new FlxSprite().loadGraphic(Paths.image('storymenu/' + texture));
 		antialiasing = true;
 		add(week);
+	}
+
+	/** Keep exceptionally large mod banners inside the visible menu.
+	    Normal-sized graphics stay at their native scale. */
+	public function fitBanner(maxWidth:Float, maxHeight:Float):Void
+	{
+		var w:Float = Math.max(1, week.frameWidth);
+		var h:Float = Math.max(1, week.frameHeight);
+		var factor:Float = Math.min(1, Math.min(Math.max(1, maxWidth) / w, Math.max(1, maxHeight) / h));
+		week.scale.set(factor, factor);
+		week.updateHitbox();
 	}
 
 	public function changeGraphic(weekName:String)
@@ -53,7 +65,6 @@ class MenuItem extends FlxSpriteGroup
 	override function update(elapsed:Float)
 	{
 		super.update(elapsed);
-		y = FlxMath.lerp(y, (targetY * 120) + 480, 0.17);
 
 		if (isFlashing)
 			flashingInt += 1;

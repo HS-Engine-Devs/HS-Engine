@@ -38,6 +38,16 @@ class StoryMenuState extends MusicBeatState
 	var curWeek:Int = 0;
 	var txtTracklist:FlxText;
 	var grpWeekText:FlxTypedGroup<MenuItem>;
+
+	// Each banner gets its own measured row height. One shared scroll value
+	// preserves the spacing between rows throughout every transition.
+	static inline var WEEK_ROW_GAP:Float = 24;
+	static inline var WEEK_MIN_STEP:Float = 120;
+	static inline var WEEK_SCROLL_SPEED:Float = 11.2;
+	var weekRowOffsets:Array<Float> = [];
+	var weekListTop:Float = 480;
+	var weekScrollY:Float = 0;
+	var weekScrollTarget:Float = 0;
 	var grpWeekCharacters:FlxTypedGroup<MenuCharacter>;
 	var grpLocks:FlxTypedGroup<FlxSprite>;
 	var difficultySelectors:FlxGroup;
@@ -109,16 +119,23 @@ class StoryMenuState extends MusicBeatState
 		DiscordClient.changePresence("In the Menus", null);
 		#end
 
+		weekListTop = yellowBG.y + yellowBG.height + 38;
+		var nextOffset:Float = 0;
+		var maxBannerWidth:Float = Math.max(1, FlxG.width - 40);
+		var maxBannerHeight:Float = Math.max(1, FlxG.height - weekListTop - 12);
 		for (i in 0...weekData.length)
 		{
-			var weekThing:MenuItem = new MenuItem(0, yellowBG.y + yellowBG.height + 10, weekTextures[i]);
-			weekThing.y += ((weekThing.height + 20) * i);
+			var weekThing:MenuItem = new MenuItem(0, weekListTop + nextOffset, weekTextures[i]);
+			weekThing.fitBanner(maxBannerWidth, maxBannerHeight);
+			weekThing.x = (FlxG.width - weekThing.week.width) / 2;
 			weekThing.targetY = i;
+			weekRowOffsets.push(nextOffset);
 			grpWeekText.add(weekThing);
-
-			weekThing.screenCenter(X);
 			weekThing.antialiasing = true;
-			// weekThing.updateHitbox();
+
+			// The gap is measured from the bottom of the current image,
+			// so a short banner after a tall one cannot overlap it.
+			nextOffset += Math.max(WEEK_MIN_STEP, weekThing.week.height + WEEK_ROW_GAP);
 		}
 
 
@@ -133,7 +150,7 @@ class StoryMenuState extends MusicBeatState
 		add(difficultySelectors);
 
 
-		leftArrow = new FlxSprite(grpWeekText.members[0].x + grpWeekText.members[0].width + 10, grpWeekText.members[0].y + 10);
+		leftArrow = new FlxSprite(grpWeekText.members[0].x + grpWeekText.members[0].week.width + 10, weekListTop + 10);
 		leftArrow.frames = ui_tex;
 		leftArrow.animation.addByPrefix('idle', "arrow left");
 		leftArrow.animation.addByPrefix('press', "arrow push left");
@@ -183,11 +200,6 @@ class StoryMenuState extends MusicBeatState
 		txtWeekTitle.x = FlxG.width - (txtWeekTitle.width + 10);
 
 		// FlxG.watch.addQuick('font', scoreText.font);
-
-		grpLocks.forEach(function(lock:FlxSprite)
-		{
-			lock.y = grpWeekText.members[lock.ID].y;
-		});
 
 		if (!movedBack && !system.StateTransition.isBusy())
 		{
@@ -240,7 +252,30 @@ class StoryMenuState extends MusicBeatState
 			return;
 		}
 
+		updateWeekScroll(elapsed);
 		super.update(elapsed);
+	}
+
+	function updateWeekScroll(elapsed:Float):Void
+	{
+		// Frame-rate-independent equivalent of the previous smooth scroll.
+		var blend:Float = 1 - Math.exp(-WEEK_SCROLL_SPEED * Math.max(0, elapsed));
+		weekScrollY = FlxMath.lerp(weekScrollY, weekScrollTarget, blend);
+		if (Math.abs(weekScrollTarget - weekScrollY) < 0.05)
+			weekScrollY = weekScrollTarget;
+
+		for (i in 0...grpWeekText.members.length)
+		{
+			var item = grpWeekText.members[i];
+			if (item != null)
+				item.y = weekListTop + weekRowOffsets[i] - weekScrollY;
+		}
+
+		grpLocks.forEach(function(lock:FlxSprite)
+		{
+			if (lock.ID >= 0 && lock.ID < grpWeekText.members.length && grpWeekText.members[lock.ID] != null)
+				lock.y = grpWeekText.members[lock.ID].y;
+		});
 	}
 
 	var movedBack:Bool = false;
@@ -313,16 +348,14 @@ class StoryMenuState extends MusicBeatState
 		if (curWeek < 0)
 			curWeek = weekData.length - 1;
 
-		var bullShit:Int = 0;
+		weekScrollTarget = weekRowOffsets[curWeek];
 
-		for (item in grpWeekText.members)
+		for (i in 0...grpWeekText.members.length)
 		{
-			item.targetY = bullShit - curWeek;
-			if (item.targetY == Std.int(0))
-				item.alpha = 1;
-			else
-				item.alpha = 0.6;
-			bullShit++;
+			var item = grpWeekText.members[i];
+			if (item == null) continue;
+			item.targetY = i - curWeek;
+			item.alpha = i == curWeek ? 1 : 0.6;
 		}
 
 		if (weekDifficulties[curWeek] != null){
