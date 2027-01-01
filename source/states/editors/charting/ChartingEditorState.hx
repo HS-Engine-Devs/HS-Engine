@@ -147,6 +147,13 @@ class ChartingEditorState extends MusicBeatState
     var autosaveEnabled:Bool = true;
     var savedChartSnapshot:String;
     var pendingSaveSnapshot:String;
+    // FileReference's native dialog is asynchronous. A missing COMPLETE/CANCEL
+    // must not suspend the editor indefinitely (e.g. after a Windows sleep).
+    static inline var EXPORT_REFOCUS_GRACE:Float = 2.0;
+    var pendingSaveResult:String;
+    var pendingSaveError:String;
+    var exportLostFocus:Bool = false;
+    var exportRecoveryDelay:Float = -1;
     var chartDirty:Bool = false;
     var dirtyCheckDelay:Float = -1;
     var leaving:Bool = false;
@@ -1425,7 +1432,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         rightLaneBar.color = roleColor(!mustHit);
         leftLaneCharacter.text = shortCharacter(mustHit ? _song.player1 : _song.player2);
         rightLaneCharacter.text = shortCharacter(mustHit ? _song.player2 : _song.player1);
-        statusTxt.text = statusTime > 0 ? statusMessage : (recordMode ? "RECORD MODE" : "READY");
+        statusTxt.text = statusTime > 0 ? statusMessage : (_file != null ? "EXPORT PENDING - ESC TO UNLOCK" : (recordMode ? "RECORD MODE" : "READY"));
         statusTxt.color = recordMode ? ChartEditorTheme.DANGER : ChartEditorTheme.ACCENT;
         chartPosition.text = "STEP " + curStep + "   BEAT " + curBeat + "   SNAP 1/" + gridSnap
             + (loopSection ? "   LOOP" : "") + (recordMode ? "   REC" : "")
@@ -1466,7 +1473,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     }
 
     override function getEvent(id:String, sender:Dynamic, data:Dynamic, ?params:Array<Dynamic>) {
-        if (leaving || _file != null || subState != null || syncingUI || _song == null || timing == null || _song.notes[curSection] == null) return;
+        if (leaving || subState != null || syncingUI || _song == null || timing == null || _song.notes[curSection] == null) return;
         var sec = _song.notes[curSection];
         if (id == FlxUICheckBox.CLICK_EVENT && (sender is FlxUICheckBox)) {
             var check:FlxUICheckBox = cast sender;
@@ -1683,7 +1690,17 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     }
 
     override function update(elapsed:Float) {
-        if (leaving || _file != null || system.StateTransition.isBusy()) return;
+        if (leaving || system.StateTransition.isBusy()) return;
+        // Process native save notifications on the editor's update, not inside
+        // the dialog's callback. Never gate this update on _file != null.
+        if (finishPendingExport()) return;
+        if (_file != null && exportRecoveryDelay >= 0) {
+            exportRecoveryDelay -= elapsed;
+            if (exportRecoveryDelay <= 0) {
+                recoverUnconfirmedExport();
+                return;
+            }
+        }
         if (modalClosing) { modalClosing = false; return; }
         // Sound scheduling must run before waveform analysis/viewport work.
         if (FlxG.sound.music != null) updateHitsounds(FlxG.sound.music.time);
@@ -1692,6 +1709,12 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         var panel = mouseOnPanel();
         var focus = keyboardFocus();
         if (FlxG.keys.justPressed.ESCAPE) {
+            if (_file != null) {
+                // Escape here belongs to the editor, not the native dialog.
+                // Allow recovery even if the OS never sent a focus event.
+                recoverUnconfirmedExport();
+                return;
+            }
             if (focus) clearKeyboardFocus();
             else if (isSelecting || selectionNotes.length > 0 || selectionEvents.length > 0
                 || curSelectedNote != null || curSelectedEvents.length > 0) {
@@ -1810,7 +1833,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
                 if (!panel && FlxG.mouse.wheel != 0) setZoom(zoomIndex + (FlxG.mouse.wheel > 0 ? 1 : -1));
                 if (FlxG.keys.justPressed.Z) { if (shift) redo(); else undo(); }
                 else if (FlxG.keys.justPressed.Y) redo();
-                else if (FlxG.keys.justPressed.S) saveLevel();
+                else if (FlxG.keys.justPressed.S) { saveLevel(); return; }
                 else if (FlxG.keys.justPressed.A) selectAll();
                 else if (FlxG.keys.justPressed.C) copySelection();
                 else if (FlxG.keys.justPressed.X) { copySelection(); deleteSelection(); }
@@ -1862,7 +1885,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         if (statusTime > 0) statusTime -= elapsed;
         updateInterface();
         super.update(elapsed);
-        if (leaving || subState != null || _file != null) return;
+        if (leaving || subState != null) return;
         if (noteSkinRefreshPending && (noteSkinInput == null || !noteSkinInput.hasFocus || !noteSkinInput.visible))
             refreshNoteSkinPreview();
         // MusicBeatState uses global stepCrochet; restore accurate editor step after its update.
@@ -2984,7 +3007,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     }
 
     function launchPlayState():Void {
-        if (leaving || _file != null || subState != null || FlxG.sound.music == null) return;
+        if (leaving || subState != null || FlxG.sound.music == null) return;
         Logger.info("Launching full chart test: " + _song.song);
         testReturnSnapshot = snapshotSong();
         testReturnBaseline = savedChartSnapshot;
@@ -3003,7 +3026,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     }
 
     function openTempoAutomation():Void {
-        if (leaving || _file != null || subState != null || FlxG.sound.music == null) return;
+        if (leaving || subState != null || FlxG.sound.music == null) return;
         togglePlayback(false);
         clearKeyboardFocus();
         var initial = system.TempoMap.clean(_song.tempoAutomation, _song.bpm);
@@ -3042,7 +3065,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
     }
 
     function playtest():Void {
-        if (leaving || _file != null || subState != null || FlxG.sound.music == null) return;
+        if (leaving || subState != null || FlxG.sound.music == null) return;
         togglePlayback(false);
         var start = FlxG.sound.music.time;
         Logger.info("Starting chart preview: " + _song.song + " at " + Std.int(start) + " ms");
@@ -3080,7 +3103,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
 
     /** Confirm only when the chart differs from the last successful export/load. */
     function confirmDiscard(message:String, action:Void->Void):Void {
-        if (leaving || subState != null || _file != null || system.StateTransition.isBusy()) return;
+        if (leaving || subState != null || system.StateTransition.isBusy()) return;
         clearKeyboardFocus();
         if (!refreshDirty()) { action(); return; }
         var wasPlaying = FlxG.sound.music.playing;
@@ -3200,74 +3223,145 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         return Highscore.formatSong(_song.song, diff);
     }
 
-	private function saveLevel()
-	{
-        if (_file != null || leaving || subState != null) return;
+    override public function onFocusLost():Void {
+        if (_file != null) {
+            exportLostFocus = true;
+            exportRecoveryDelay = -1;
+        }
+        super.onFocusLost();
+    }
+
+    override public function onFocus():Void {
+        super.onFocus();
+        if (_file != null && exportLostFocus) {
+            exportLostFocus = false;
+            // Give OpenFL a few active frames after the dialog closes. Do NOT
+            // start the timeout while a user is still selecting a filename.
+            exportRecoveryDelay = EXPORT_REFOCUS_GRACE;
+            FlxG.keys.reset();
+            FlxG.mouse.reset();
+        }
+    }
+
+    private function saveLevel():Void {
+        if (leaving || subState != null || system.StateTransition.isBusy()) return;
+        if (_file != null) {
+            // An explicit retry is not allowed to start a second native dialog.
+            // A lost callback can be cleared with Escape, or after refocus.
+            if (!finishPendingExport()) showStatus("Export pending - Esc to unlock");
+            return;
+        }
         if (_song.song == null || _song.song.trim() == "") {
             showStatus("Enter a song name first");
             return;
         }
-        clearKeyboardFocus();
-        togglePlayback(false);
-        var json = {"song": _song};
-        var data:String = Json.stringify(json, null, "\t");
-        pendingSaveSnapshot = snapshotSong();
-
-		if ((data != null) && (data.length > 0))
-		{
-			_file = new FileReference();
-			_file.addEventListener(openfl.events.Event.COMPLETE, onSaveComplete);
-			_file.addEventListener(openfl.events.Event.CANCEL, onSaveCancel);
-			_file.addEventListener(IOErrorEvent.IO_ERROR, onSaveError);
-            try {
-                Logger.info("Exporting chart: " + chartExportStem() + ".json");
-                _file.save(data.trim(), chartExportStem() + ".json");
-            } catch (e:Dynamic) {
-                if (_file != null) onSaveError(null);
-            }
-		}
-	}
-
-	function onSaveComplete(_):Void
-	{
-		_file.removeEventListener(openfl.events.Event.COMPLETE, onSaveComplete);
-		_file.removeEventListener(openfl.events.Event.CANCEL, onSaveCancel);
-		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
-		_file = null;
-        savedChartSnapshot = pendingSaveSnapshot;
-        pendingSaveSnapshot = null;
-        refreshDirty();
-        Logger.success("Chart export completed: " + _song.song);
-        showStatus("Chart saved");
-	}
-
-	/**
-	 * Called when the save file dialog is cancelled.
-	 */
-	function onSaveCancel(_):Void
-	{
-		_file.removeEventListener(openfl.events.Event.COMPLETE, onSaveComplete);
-		_file.removeEventListener(openfl.events.Event.CANCEL, onSaveCancel);
-		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
-        _file = null;
-        pendingSaveSnapshot = null;
-        Logger.debug("Chart export cancelled");
-        showStatus("Save cancelled");
+        try {
+            clearKeyboardFocus();
+            togglePlayback(false);
+            var json = {"song": _song};
+            var data:String = Json.stringify(json, null, "\t");
+            if (data == null || data.length == 0) throw "Empty chart";
+            // Remember exactly the version being exported. The user can keep
+            // editing if a save notification is delayed.
+            pendingSaveSnapshot = Json.stringify(json);
+            pendingSaveResult = null;
+            pendingSaveError = null;
+            exportLostFocus = false;
+            exportRecoveryDelay = -1;
+            _file = new FileReference();
+            _file.addEventListener(openfl.events.Event.COMPLETE, onSaveComplete);
+            _file.addEventListener(openfl.events.Event.CANCEL, onSaveCancel);
+            _file.addEventListener(IOErrorEvent.IO_ERROR, onSaveError);
+            var filename = chartExportStem() + ".json";
+            Logger.info("Exporting chart: " + filename);
+            showStatus("Exporting chart...");
+            _file.save(data.trim(), filename);
+        } catch (e:Dynamic) {
+            // Includes synchronous native dialog errors as well as serialization
+            // errors. Never retain a pending export on this path.
+            clearPendingExport();
+            Logger.error("Chart export failed: " + Std.string(e));
+            showStatus("Could not save chart");
+        }
     }
 
-    /**
-     * Called if there is an error while saving the gameplay recording.
-	 */
-	function onSaveError(_):Void
-	{
-		_file.removeEventListener(openfl.events.Event.COMPLETE, onSaveComplete);
-		_file.removeEventListener(openfl.events.Event.CANCEL, onSaveCancel);
-		_file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
-		_file = null;
+    function queueExportResult(event:openfl.events.Event, result:String, ?error:String):Void {
+        // Ignore duplicate or stale notifications from an abandoned dialog.
+        if (_file == null || event == null ||
+            (event.currentTarget != _file && event.target != _file) || pendingSaveResult != null) return;
+        pendingSaveError = error;
+        pendingSaveResult = result;
+    }
+
+    function onSaveComplete(event:openfl.events.Event):Void {
+        queueExportResult(event, "complete");
+    }
+
+    function onSaveCancel(event:openfl.events.Event):Void {
+        queueExportResult(event, "cancel");
+    }
+
+    function onSaveError(event:IOErrorEvent):Void {
+        queueExportResult(event, "error", event.text);
+    }
+
+    function clearPendingExport():Void {
+        var file = _file;
+        // Invalidate this reference before unregistering the callbacks.
+        _file = null;
         pendingSaveSnapshot = null;
-        Logger.error("Chart export failed: " + _song.song);
-        showStatus("Could not save chart");
-	}
+        pendingSaveResult = null;
+        pendingSaveError = null;
+        exportLostFocus = false;
+        exportRecoveryDelay = -1;
+        if (file != null) {
+            file.removeEventListener(openfl.events.Event.COMPLETE, onSaveComplete);
+            file.removeEventListener(openfl.events.Event.CANCEL, onSaveCancel);
+            file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
+        }
+    }
+
+    function resetExportInput():Void {
+        // A release/Enter/Escape may have happened in the OS window, rather
+        // than in the game. Do not feed stale inputs into the chart editor.
+        FlxG.keys.reset();
+        FlxG.mouse.reset();
+    }
+
+    function finishPendingExport():Bool {
+        if (_file == null || pendingSaveResult == null) return false;
+        var result = pendingSaveResult;
+        var exportedSnapshot = pendingSaveSnapshot;
+        var error = pendingSaveError;
+        // Release the dialog before touching the document or any UI.
+        clearPendingExport();
+        resetExportInput();
+        switch (result) {
+            case "complete":
+                if (exportedSnapshot != null) savedChartSnapshot = exportedSnapshot;
+                refreshDirty();
+                Logger.success("Chart export completed: " + _song.song);
+                showStatus(chartDirty ? "Chart saved - newer edits unsaved" : "Chart saved");
+            case "cancel":
+                Logger.debug("Chart export cancelled");
+                showStatus("Save cancelled");
+            default:
+                Logger.error("Chart export failed: " + _song.song + (error == null ? "" : " - " + error));
+                showStatus("Could not save chart");
+        }
+        return true;
+    }
+
+    function recoverUnconfirmedExport():Void {
+        if (_file == null || finishPendingExport()) return;
+        // The native dialog might already have written the file. Do not claim
+        // success or change the saved baseline without a COMPLETE event.
+        clearPendingExport();
+        resetExportInput();
+        Logger.warn("Chart export callback missing; editor unlocked. Check the exported file before retrying.");
+        showStatus("Export unconfirmed - check file and retry");
+    }
+
     override public function destroy():Void {
         stopHitsoundChannels();
         if (hitsoundTrack != null) {
@@ -3276,12 +3370,7 @@ Alt+click: place without snap", 13, ChartEditorTheme.MUTED));
         }
         hitsoundAsset = null;
         Conductor.clearTempoAutomation();
-        if (_file != null) {
-            _file.removeEventListener(openfl.events.Event.COMPLETE, onSaveComplete);
-            _file.removeEventListener(openfl.events.Event.CANCEL, onSaveCancel);
-            _file.removeEventListener(IOErrorEvent.IO_ERROR, onSaveError);
-            _file = null;
-        }
+        clearPendingExport();
         if (subState != null && Std.isOfType(subState, ChartPreviewSubState)) {
             var preview:ChartPreviewSubState = cast subState;
             preview.stopAudio();
